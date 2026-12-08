@@ -30,9 +30,9 @@ def make_detector() -> cv2.aruco.ArucoDetector:
     return cv2.aruco.ArucoDetector(dictionary, params)
 
 
-def detect(dector: cv2.aruco.ArucoDetector, frame) -> list[tuple[int, float, float]]:
+def detect(detector: cv2.aruco.ArucoDetector, frame) -> list[tuple[int, float, float]]:
     """All marker detections in one frame as (marker_id, cx, cy) pixels."""
-    corners, ids, _rejected = dector.detectMarkers(frame)
+    corners, ids, _rejected = detector.detectMarkers(frame)
     out: list[tuple[int, float, float]] = []
     if ids is None:
         return out
