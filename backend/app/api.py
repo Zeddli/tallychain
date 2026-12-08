@@ -1,8 +1,9 @@
 """FastAPI routes + WebSocket broadcast.
 
-Task 7 build order: only modules that exist are wired into the tick; routes
-for later tasks (/search, /strategy, /strategy/apply, /whatif, /waves) return
-HTTP 501 until their task adds them.
+Wired routes: /observations, /handovers, /trolleys/{id}/button, /scale,
+/trolleys/{id}/task, /tasks (check), /tasks/{id}/accept|done|cancel,
+/waves, /state, /search, /strategy, /strategy/apply, /ws.
+POST /whatif returns 501 until Task 9b.
 """
 
 import asyncio
@@ -23,8 +24,9 @@ from fastapi import (
     WebSocketDisconnect,
 )
 
+from backend.app import explain, search
 from backend.app import config
-from backend.app.models import Observation
+from backend.app.models import Alert, Observation, PickWave, Task
 
 
 class ConnectionManager:
@@ -106,11 +108,42 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         marker_ids = _decode_carton_ids(png_bytes)
         sha = hashlib.sha256(png_bytes).hexdigest()
         # The photo stays on the laptop; only the fingerprint is recorded.
-        request.app.state.store.log_event(
-            "handover",
-            {"ts": time.time(), "location": location, "photo_sha256": sha, "count": len(marker_ids)},
+        camera_count = sum(
+            1
+            for c in request.app.state.store.cartons.values()
+            if c.location == location and not c.missing
         )
-        return {"count": len(marker_ids), "marker_ids": marker_ids, "photo_sha256": sha}
+        match = camera_count == len(marker_ids)
+        store = request.app.state.store
+        store.log_event(
+            "handover",
+            {
+                "ts": time.time(),
+                "location": location,
+                "photo_sha256": sha,
+                "count": len(marker_ids),
+                "camera_count": camera_count,
+                "match": match,
+            },
+        )
+        if not match:
+            alert = Alert(
+                id=f"check-{location}-{int(time.time() * 1000)}",
+                ts=time.time(),
+                kind="check",
+                text=f"{location} photo shows {len(marker_ids)}, camera shows {camera_count}",
+                rm_at_risk=0.0,
+                location=location,
+            )
+            store.alerts.append(alert)
+            await manager.broadcast({"type": "alert", "data": asdict(alert)})
+        return {
+            "count": len(marker_ids),
+            "marker_ids": marker_ids,
+            "photo_sha256": sha,
+            "camera_count": camera_count,
+            "match": match,
+        }
 
     @app.post("/trolleys/{tid}/button")
     async def trolley_button(tid: str, request: Request) -> dict:
@@ -166,6 +199,30 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         await manager.broadcast({"type": "task", "data": asdict(task)})
         return asdict(task)
 
+    @app.post("/tasks/{task_id}/cancel")
+    async def cancel_task(task_id: str, request: Request) -> dict:
+        store = request.app.state.store
+        task = store.tasks.get(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="unknown task")
+        task.status = "cancelled"
+        await manager.broadcast({"type": "task", "data": asdict(task)})
+        return asdict(task)
+
+    @app.post("/tasks")
+    async def create_check_task(request: Request, body: dict) -> dict:
+        """Create a check task (the dashboard's "Send check" button)."""
+        if body.get("kind", "check") != "check":
+            raise HTTPException(status_code=422, detail="only check tasks can be created here")
+        store = request.app.state.store
+        src = body.get("src") or ""
+        dst = body.get("dst") or src
+        task = store.create_task(
+            Task(id=f"check:{src}->{dst}", ts=time.time(), kind="check", sku="", qty=0, src=src, dst=dst)
+        )
+        await manager.broadcast({"type": "task", "data": asdict(task)})
+        return asdict(task)
+
     @app.get("/state")
     async def get_state(request: Request) -> dict:
         store = request.app.state.store
@@ -187,25 +244,48 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         except WebSocketDisconnect:
             manager.disconnect(ws)
 
-    # ---- routes for later tasks: wired by Task 5, 6, 6b and 9b ----
+    # ---- routes wired by Task 5, 6 and 6b ----
 
     @app.get("/search")
-    async def search(sku: str) -> dict:
-        raise HTTPException(status_code=501, detail="search arrives with Task 6")
+    async def search_sku(sku: str, request: Request) -> dict:
+        store = request.app.state.store
+        return {"sku": sku, "results": search.where(sku, store.trolleys, store.cartons)}
 
     @app.get("/strategy")
-    async def get_strategy() -> dict:
-        raise HTTPException(status_code=501, detail="strategy arrives with Task 6b")
+    async def get_strategy(request: Request) -> dict:
+        plan = request.app.state.store.current_plan
+        if plan is None:
+            return {"plan": None, "explain": ""}
+        return {"plan": asdict(plan), "explain": explain.explain(plan)}
 
     @app.post("/strategy/apply")
-    async def apply_strategy() -> dict:
-        raise HTTPException(status_code=501, detail="strategy arrives with Task 6b")
+    async def apply_strategy(request: Request) -> dict:
+        store = request.app.state.store
+        plan = store.current_plan
+        if plan is None:
+            raise HTTPException(status_code=404, detail="no plan yet")
+        open_sigs = {
+            (t.kind, t.sku, t.src, t.dst)
+            for t in store.tasks.values()
+            if t.status in ("open", "accepted")
+        }
+        created = []
+        for action in plan.actions:
+            if (action.kind, action.sku, action.src, action.dst) in open_sigs:
+                continue
+            task = store.create_task(action)
+            created.append(task)
+            await manager.broadcast({"type": "task", "data": asdict(task)})
+        return {"created": [asdict(t) for t in created]}
+
+    @app.post("/waves")
+    async def post_wave(wave: PickWave, request: Request) -> dict:
+        store = request.app.state.store
+        store.waves.append(wave)
+        store.log_event("wave", {"ts": time.time(), **asdict(wave)})
+        return {"ok": True}
 
     @app.post("/whatif")
     async def whatif(body: dict) -> dict:
         raise HTTPException(status_code=501, detail="what-if arrives with Task 9b")
-
-    @app.post("/waves")
-    async def post_wave(wave: dict) -> dict:
-        raise HTTPException(status_code=501, detail="pick waves arrive with Task 5")
 

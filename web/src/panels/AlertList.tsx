@@ -46,6 +46,15 @@ const TASK_VERB: Record<Task["kind"], string> = {
   rebalance: "Move",
 };
 
+/* Where a check task should be sent for an alert. */
+function checkTarget(a: Alert): { src: string; dst: string } {
+  const zoneMatch = a.text.match(/\b(RESERVE|FORWARD|AISLE|STAGING|DISPATCH)\b/);
+  if (a.location.startsWith("T")) {
+    return { src: a.location, dst: zoneMatch?.[1] ?? a.location };
+  }
+  return { src: a.location, dst: zoneMatch?.[1] ?? a.location };
+}
+
 export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) {
   const [showAll, setShowAll] = useState(false);
   const sorted = [...alerts].sort(
@@ -53,13 +62,20 @@ export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) 
   );
   const visible = showAll ? sorted : sorted.slice(0, 5);
 
-  const openTasks = tasks.filter((t) => t.status !== "done");
+  const inProgress = tasks.filter(
+    (t) => (t.status === "open" || t.status === "accepted")
+  );
   const doneTasks = tasks.filter((t) => t.status === "done");
+
+  function sendCheck(a: Alert) {
+    const { src, dst } = checkTarget(a);
+    apiPost("/tasks", { kind: "check", src, dst }).catch(() => undefined);
+  }
 
   return (
     <>
       {visible.map((a) => (
-        <AlertCardWrapper key={a.id} a={a} nowMs={nowMs} onHoverCard={onHoverCard} />
+        <AlertCardWrapper key={a.id} a={a} nowMs={nowMs} onHoverCard={onHoverCard} onSendCheck={sendCheck} />
       ))}
       {sorted.length > 5 && (
         <button type="button" className="btn btn-text" onClick={() => setShowAll((s) => !s)}>
@@ -67,12 +83,12 @@ export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) 
         </button>
       )}
 
-      {openTasks.length > 0 && (
+      {inProgress.length > 0 && (
         <details>
           <summary className="t-label" style={{ color: "var(--ink-muted)", padding: "8px 0" }}>
-            IN PROGRESS ({openTasks.length})
+            IN PROGRESS ({inProgress.length})
           </summary>
-          {openTasks.map((t) => (
+          {inProgress.map((t) => (
             <div className="task-line" key={t.id}>
               {TASK_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku}` : ""} · {t.src} → {t.dst}
               <span className="t-small">
@@ -80,6 +96,15 @@ export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) 
                   ? `Accepted ${relTime(t.accepted_ts, nowMs)}`
                   : "Sent to runner"}
               </span>
+              {t.status === "open" && (
+                <button
+                  type="button"
+                  className="btn btn-text"
+                  onClick={() => apiPost(`/tasks/${t.id}/cancel`).catch(() => undefined)}
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           ))}
         </details>
@@ -107,14 +132,17 @@ function AlertCardWrapper({
   a,
   nowMs,
   onHoverCard,
+  onSendCheck,
 }: {
   a: Alert;
   nowMs: number;
   onHoverCard: (alert: Alert | null) => void;
+  onSendCheck: (a: Alert) => void;
 }) {
   const style = KIND_STYLE[a.kind];
   const Icon = style.icon;
   const [why, setWhy] = useState(false);
+  const [sent, setSent] = useState(false);
   return (
     <div
       className="card card-accent alert-card"
@@ -135,17 +163,22 @@ function AlertCardWrapper({
         {relTime(a.ts, nowMs)}
       </div>
       <div className="actions">
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => {
-            // A check task is created by the strategy plan (Task 6b); until it
-            // exists this endpoint returns 501 and nothing happens.
-            apiPost("/strategy/apply").catch(() => undefined);
-          }}
-        >
-          Send check
-        </button>
+        {sent ? (
+          <span className="t-small" style={{ color: "var(--ok)", fontWeight: 600 }}>
+            <Check size={16} color="var(--ok)" style={{ verticalAlign: "-3px" }} /> Sent to runner
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              onSendCheck(a);
+              setSent(true);
+            }}
+          >
+            Send check
+          </button>
+        )}
         <button type="button" className="btn btn-text" onClick={() => setWhy((w) => !w)}>
           Why?
         </button>

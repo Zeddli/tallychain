@@ -45,7 +45,7 @@ export default function StrategyPanel({ planState }: { planState: PlanState | nu
       </div>
       {planState.applied && (
         <div className="meta" style={{ color: "var(--ok)", fontWeight: 600 }}>
-          Sent to runner
+          {plan.auto_applied ? "Auto-sent to runner" : "Sent to runner"}
         </div>
       )}
       <ol style={{ margin: "8px 0 0 20px", padding: 0 }}>

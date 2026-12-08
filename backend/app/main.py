@@ -1,11 +1,18 @@
 """App factory, background tick loop (1 Hz).
 
-The tick is a list of steps; tonight only the modules that exist are included
-(`tick_trolleys`, `detect_missing`). Later tasks append their steps:
-Task 5 -> runout alerts, Task 6b -> delays + strategy plan.
+The tick is a list of steps, each returning the WS messages to broadcast:
+  tick_trolleys    -> trolley updates
+  detect_missing   -> missing alerts + carton updates
+  detect_runout    -> runout alerts (Task 5)
+  detect_delays    -> delay alerts (Task 6b)
+  plan_strategy    -> strategy plan + auto-applied tasks + forecast (Task 6b)
+
+Tasks are created only through POST /strategy/apply or auto-apply when env
+TALLY_AUTO_APPLY=1 (demo default on).
 """
 
 import asyncio
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -13,12 +20,14 @@ from dataclasses import asdict
 
 from fastapi import FastAPI
 
-from backend.app import cartons, tracking
+from backend.app import cartons, delays, forecast, strategy, tracking
 from backend.app.api import ConnectionManager, add_routes
+from backend.app.models import Alert
 from backend.app.store import Store
 
 VISIBLE_COUNT_WINDOW_S = 2.0
 TICK_INTERVAL_S = 1.0
+AUTO_APPLY = os.environ.get("TALLY_AUTO_APPLY", "1") == "1"
 
 
 def _visible_counts(cartons_map: dict, now: float) -> dict[str, int]:
@@ -31,41 +40,136 @@ def _visible_counts(cartons_map: dict, now: float) -> dict[str, int]:
     return counts
 
 
-def tick_trolleys(store: Store, now: float) -> None:
+def tick_trolleys(store: Store, now: float) -> list[dict]:
+    messages = []
     for tid, t in list(store.trolleys.items()):
         store.trolleys[tid] = tracking.tick_trolley(t, now, t.moved_ts)
+        messages.append({"type": "trolley", "data": asdict(store.trolleys[tid])})
+    return messages
 
 
-def detect_missing(store: Store, now: float) -> tuple[list, list]:
+def detect_missing(store: Store, now: float) -> list[dict]:
     before = {cid: c.missing for cid, c in store.cartons.items()}
     alerts = cartons.find_missing(
         store.cartons, now, _visible_counts(store.cartons, now), store.trolleys
     )
     store.alerts.extend(alerts)
-    newly_missing = [
-        store.cartons[cid] for cid, c in store.cartons.items() if c.missing and not before.get(cid, True)
-    ]
-    return alerts, newly_missing
+    messages = [{"type": "alert", "data": asdict(a)} for a in alerts]
+    for cid, c in store.cartons.items():
+        if c.missing and not before.get(cid, True):
+            messages.append({"type": "carton", "data": asdict(c)})
+    return messages
 
 
-# Later tasks append their step here (runout, delays, strategy).
-TICK_STEPS = [tick_trolleys, detect_missing]
+def _upsert_alerts(
+    store: Store, kind_state: dict[str, Alert], current: list[Alert]
+) -> list[dict]:
+    """Stable-id alerts (runout / delay): append new ones, update changed ones
+    in place, and clear the ones that are no longer true."""
+    messages: list[dict] = []
+    current_ids = {a.id for a in current}
+    for a in current:
+        existing = kind_state.get(a.id)
+        if existing is None:
+            kind_state[a.id] = a
+            store.alerts.append(a)
+            messages.append({"type": "alert", "data": asdict(a)})
+        elif existing.text != a.text or existing.rm_at_risk != a.rm_at_risk:
+            idx = store.alerts.index(existing)
+            store.alerts[idx] = a
+            kind_state[a.id] = a
+            messages.append({"type": "alert", "data": asdict(a)})
+    for alert_id in [k for k in kind_state if k not in current_ids]:
+        expired = kind_state.pop(alert_id)
+        if expired in store.alerts:
+            store.alerts.remove(expired)
+        messages.append({"type": "alert_clear", "id": alert_id})
+    return messages
+
+
+def detect_runout(store: Store, now: float) -> list[dict]:
+    stock_by = store.stock_by_zone()
+    picks = forecast.picks_by_location(store.events, now)
+    alerts = forecast.runout_alerts(stock_by, picks, now, store.waves)
+    return _upsert_alerts(store, store.active_runout, alerts)
+
+
+def detect_delays(store: Store, now: float) -> list[dict]:
+    alerts = delays.find_delays(store.trolleys, store.tasks, now)
+    return _upsert_alerts(store, store.active_delays, alerts)
+
+
+def _forecast_payload(
+    picks: dict[tuple[str, str], list[float]],
+    stock_by: dict[tuple[str, str], int],
+    waves,
+    now: float,
+) -> list[dict]:
+    out = []
+    for (sku, loc), ts_list in picks.items():
+        if loc != "FORWARD":
+            continue
+        rate = forecast.rate_per_min(ts_list, now, waves, sku, loc)
+        if rate <= 0:
+            continue
+        stock = stock_by.get((sku, loc), 0)
+        out.append(
+            {
+                "sku": sku,
+                "location": loc,
+                "rate_per_min": rate,
+                "minutes_left": stock / rate,
+            }
+        )
+    return out
+
+
+def plan_strategy(store: Store, now: float) -> list[dict]:
+    stock_by = store.stock_by_zone()
+    picks = forecast.picks_by_location(store.events, now)
+    rates: dict[tuple[str, str], float] = {}
+    for key, ts_list in picks.items():
+        rate = forecast.rate_per_min(ts_list, now, store.waves, key[0], key[1])
+        if rate > 0:
+            rates[key] = rate
+    open_tasks = {
+        tid: t for tid, t in store.tasks.items() if t.status in ("open", "accepted")
+    }
+    plan = strategy.plan(store.trolleys, stock_by, rates, open_tasks, now)
+    messages: list[dict] = []
+    signature = tuple((a.kind, a.sku, a.src, a.dst) for a in plan.actions)
+    if plan.actions and signature != store.plan_signature:
+        store.plan_signature = signature
+        if AUTO_APPLY:
+            plan.auto_applied = True
+            for action in plan.actions:
+                task = store.create_task(action)
+                messages.append({"type": "task", "data": asdict(task)})
+        store.current_plan = plan
+        messages.append({"type": "strategy", "data": asdict(plan)})
+    messages.append(
+        {
+            "type": "forecast",
+            "data": _forecast_payload(picks, stock_by, store.waves, now),
+        }
+    )
+    return messages
+
+
+TICK_STEPS = [
+    tick_trolleys,
+    detect_missing,
+    detect_runout,
+    detect_delays,
+    plan_strategy,
+]
 
 
 def tick(store: Store, now: float) -> list[dict]:
     """One backend tick at time `now`; returns the WS messages to broadcast."""
-    alert_count_before = len(store.alerts)
-    missing_before = {cid: c.missing for cid, c in store.cartons.items()}
+    messages: list[dict] = []
     for step in TICK_STEPS:
-        step(store, now)
-    messages = [
-        {"type": "trolley", "data": asdict(t)} for t in store.trolleys.values()
-    ]
-    for alert in store.alerts[alert_count_before:]:
-        messages.append({"type": "alert", "data": asdict(alert)})
-    for cid, c in store.cartons.items():
-        if c.missing and not missing_before.get(cid, True):
-            messages.append({"type": "carton", "data": asdict(c)})
+        messages.extend(step(store, now))
     return messages
 
 

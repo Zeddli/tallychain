@@ -42,7 +42,7 @@ export interface Alert {
 }
 
 export type TaskKind = "fetch" | "move" | "reorder" | "check" | "rebalance";
-export type TaskStatus = "open" | "accepted" | "done";
+export type TaskStatus = "open" | "accepted" | "done" | "cancelled";
 
 export interface Task {
   id: string;
@@ -66,14 +66,33 @@ export interface Snapshot {
   zones: Zones;
 }
 
-/* StrategyPlan arrives with Task 6b as WS {"type": "strategy"} events. */
+/* StrategyPlan arrives as WS {"type": "strategy"} events (Task 6b). */
 export interface StrategyPlan {
   ts: number;
   actions: Task[];
   reasons: string[];
   score_before: Record<string, number>;
   score_after: Record<string, number>;
-  explain?: string;
+  auto_applied?: boolean;
+}
+
+/* One row of GET /search (backend search.where). */
+export interface SearchRow {
+  location: string;
+  qty: number;
+  x: number;
+  y: number;
+  kind: "trolley" | "zone";
+  status?: TrolleyStatus;
+  level?: number | null;
+}
+
+/* {"type": "forecast"} payload: run-out minutes per (sku, FORWARD). */
+export interface ForecastEntry {
+  sku: string;
+  location: string;
+  rate_per_min: number;
+  minutes_left: number;
 }
 
 export type WsMessage =
@@ -81,5 +100,7 @@ export type WsMessage =
   | { type: "trolley"; data: Trolley }
   | { type: "carton"; data: Carton }
   | { type: "alert"; data: Alert }
+  | { type: "alert_clear"; id: string }
+  | { type: "forecast"; data: ForecastEntry[] }
   | { type: "task"; data: Task }
   | { type: "strategy"; data: StrategyPlan };

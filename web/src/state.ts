@@ -5,7 +5,16 @@
 
 import { useSyncExternalStore } from "react";
 import { WS_URL } from "./api";
-import type { Alert, Carton, Snapshot, StrategyPlan, Task, Trolley, WsMessage } from "./types";
+import type {
+  Alert,
+  Carton,
+  ForecastEntry,
+  Snapshot,
+  StrategyPlan,
+  Task,
+  Trolley,
+  WsMessage,
+} from "./types";
 
 export type ConnStatus = "connecting" | "live" | "paused";
 
@@ -28,6 +37,7 @@ class TallyStore {
   status: ConnStatus = "connecting";
   lastUpdateMs: number | null = null;
   planState: PlanState | null = null;
+  forecast: ForecastEntry[] = [];
   moves: MoveEntry[] = [];
 
   private listeners = new Set<() => void>();
@@ -132,12 +142,22 @@ class TallyStore {
           cartons: upsertById(this.data.cartons, msg.data, (c) => c.marker_id),
         };
         break;
-      case "alert": {
-        if (!this.data.alerts.some((a) => a.id === msg.data.id)) {
-          this.data = { ...this.data, alerts: [...this.data.alerts, msg.data] };
-        }
+      case "alert":
+        // upsert by id: runout/delay alerts update in place as they age
+        this.data = {
+          ...this.data,
+          alerts: upsertById(this.data.alerts, msg.data, (a) => a.id),
+        };
         break;
-      }
+      case "alert_clear":
+        this.data = {
+          ...this.data,
+          alerts: this.data.alerts.filter((a) => a.id !== msg.id),
+        };
+        break;
+      case "forecast":
+        this.forecast = msg.data;
+        break;
       case "task":
         this.data = {
           ...this.data,
@@ -145,7 +165,7 @@ class TallyStore {
         };
         break;
       case "strategy":
-        this.planState = { plan: msg.data, applied: false };
+        this.planState = { plan: msg.data, applied: msg.data.auto_applied === true };
         break;
     }
     this.bump();
@@ -185,4 +205,4 @@ export function useTally(): TallyStore {
   return store;
 }
 
-export type { Alert, Carton, Snapshot, Task, Trolley };
+export type { Alert, Carton, ForecastEntry, Snapshot, Task, Trolley };

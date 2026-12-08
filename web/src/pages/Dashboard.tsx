@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "lucide-react";
 import FloorMap from "../map/FloorMap";
 import { project, zoneCentreX } from "../map/projection";
+import { apiGet } from "../api";
 import AlertList from "../panels/AlertList";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
@@ -13,7 +14,7 @@ import StrategyPanel from "../panels/StrategyPanel";
 import TrolleyPanel from "../panels/TrolleyPanel";
 import { fmtRM } from "../format";
 import { store, useTally, type MoveEntry } from "../state";
-import type { Alert } from "../types";
+import type { Alert, SearchRow } from "../types";
 
 type Drawer =
   | { kind: "trolley"; id: string }
@@ -41,7 +42,7 @@ export default function Dashboard() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [hoverAlert, setHoverAlert] = useState<Alert | null>(null);
-  const [searchSku, setSearchSku] = useState<string | null>(null);
+  const [searchRows, setSearchRows] = useState<SearchRow[] | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [hintSeen, setHintSeen] = useState(() => window.localStorage.getItem(HINT_KEY) === "1");
   const prevStatus = useRef(tally.status);
@@ -92,77 +93,57 @@ export default function Dashboard() {
   const focusAlert = hoverAlert ?? topAlert;
   const focusSubject = focusAlert ? alertSubject(focusAlert) : null;
 
-  // Search results for the drawer + map highlights.
-  const searchRows = useMemo(() => {
-    if (searchSku === null) return null;
-    const trolleyRows = trolleys
-      .filter((t) => (t.contents[searchSku] ?? 0) > 0)
-      .sort((a, b) => (a.status === "idle" ? -1 : 1) - (b.status === "idle" ? -1 : 1))
-      .map((t) => ({
-        kind: "trolley" as const,
-        id: t.id,
-        status: t.status,
-        qty: t.contents[searchSku],
-      }));
-    const zoneCounts = new Map<string, Map<number | null, number>>();
-    for (const c of cartons) {
-      if (c.missing || c.sku !== searchSku) continue;
-      if (trolleys.some((t) => t.id === c.location)) continue;
-      const byLevel = zoneCounts.get(c.location) ?? new Map<number | null, number>();
-      byLevel.set(c.level ?? null, (byLevel.get(c.level ?? null) ?? 0) + 1);
-      zoneCounts.set(c.location, byLevel);
-    }
-    const zoneRows = [...zoneCounts.entries()].flatMap(([zone, byLevel]) =>
-      [...byLevel.entries()].map(([level, qty]) => ({ kind: "zone" as const, zone, level, qty }))
-    );
-    return { trolleyRows, zoneRows };
-  }, [searchSku, trolleys, cartons]);
+  // Search results come from GET /search (backend search.where): trolleys
+  // first, idle before moving; zone rows carry the shelf level.
+  const searchRowsByKind = useMemo(() => {
+    if (searchRows === null) return null;
+    return {
+      trolleyRows: searchRows.filter((r) => r.kind === "trolley"),
+      zoneRows: searchRows.filter((r) => r.kind === "zone"),
+    };
+  }, [searchRows]);
 
   const highlightIds = useMemo(() => {
     const ids = new Set<string>();
-    if (searchSku !== null) {
-      for (const t of trolleys) if ((t.contents[searchSku] ?? 0) > 0) ids.add(t.id);
-      for (const c of cartons) if (!c.missing && c.sku === searchSku) ids.add(c.location);
-      const zoneNames = ["RESERVE", "FORWARD", "AISLE", "STAGING", "DISPATCH"];
-      for (const c of cartons) {
-        if (!c.missing && c.sku === searchSku && !trolleys.some((t) => t.id === c.location)) {
-          const z = c.location.split("/")[0];
-          if (zoneNames.includes(z)) ids.add(z);
-        }
-      }
+    if (searchRows !== null) {
+      for (const r of searchRows) ids.add(r.location);
     }
     if (focusSubject) ids.add(focusSubject);
     return ids;
-  }, [searchSku, trolleys, cartons, focusSubject]);
+  }, [searchRows, focusSubject]);
 
   const skus = useMemo(
     () => [...new Set(cartons.map((c) => c.sku))].sort(),
     [cartons]
   );
 
+  // Rack-bar colours come from the 1 Hz forecast: rate per zone (sum of the
+  // SKUs draining it) decides warn/danger per level bar.
+  const forecastByZone = useMemo(() => {
+    const byZone: Record<string, number> = {};
+    for (const f of tally.forecast) {
+      byZone[f.location] = (byZone[f.location] ?? 0) + f.rate_per_min;
+    }
+    return byZone;
+  }, [tally.forecast]);
+
   // Dashed route from STAGING to the first search result (design 3.6).
   const searchRoute = useMemo(() => {
-    if (searchSku === null || searchRows === null) return null;
-    const firstTrolley = searchRows.trolleyRows[0];
-    const firstZone = firstTrolley === undefined ? searchRows.zoneRows[0] : undefined;
-    if (firstTrolley === undefined && firstZone === undefined) return null;
+    if (searchRows === null || searchRows.length === 0) return null;
+    const first = searchRows[0];
     const from = project(zoneCentreX(zones, "STAGING"), 37.5, 1);
-    let to;
-    if (firstTrolley !== undefined) {
-      const t = trolleys.find((x) => x.id === firstTrolley.id);
-      if (!t) return null;
-      to = project(t.x, t.y, 1);
-    } else if (firstZone !== undefined) {
-      to = project(zoneCentreX(zones, firstZone.zone), 37.5, 1);
-    } else {
-      return null;
-    }
+    const to = project(first.x, first.y, 1);
     return { from, to };
-  }, [searchSku, searchRows, trolleys, zones]);
+  }, [searchRows, zones]);
 
   function openSearch(sku: string) {
-    setSearchSku(sku);
     setDrawer({ kind: "search", sku });
+    setSearchRows(null);
+    apiGet<{ sku: string; results: SearchRow[] }>(
+      `/search?sku=${encodeURIComponent(sku)}`
+    )
+      .then((res) => setSearchRows(res.results))
+      .catch(() => setSearchRows([]));
   }
 
   const paused = tally.status === "paused";
@@ -234,6 +215,7 @@ export default function Dashboard() {
             zones={zones}
             paused={paused}
             nowMs={nowMs}
+            forecastByZone={forecastByZone}
             selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
             highlightIds={highlightIds}
             extraRoute={searchRoute}
@@ -324,7 +306,7 @@ export default function Dashboard() {
               <button type="button" className="btn btn-text drawer-back" onClick={() => setDrawer(null)}>
                 <ChevronLeft size={20} /> Back to Needs you now
               </button>
-              <SearchDrawer sku={drawer.sku} rows={searchRows} onOpenTrolley={(id) => setDrawer({ kind: "trolley", id })} onOpenRack={(name) => setDrawer({ kind: "rack", name })} />
+              <SearchDrawer sku={drawer.sku} rows={searchRowsByKind} onOpenTrolley={(id) => setDrawer({ kind: "trolley", id })} onOpenRack={(name) => setDrawer({ kind: "rack", name })} />
             </>
           )}
         </aside>
@@ -349,13 +331,24 @@ function SearchDrawer({
 }: {
   sku: string;
   rows: {
-    trolleyRows: { kind: "trolley"; id: string; status: string; qty: number }[];
-    zoneRows: { kind: "zone"; zone: string; level: number | null; qty: number }[];
+    trolleyRows: SearchRow[];
+    zoneRows: SearchRow[];
   } | null;
   onOpenTrolley: (id: string) => void;
   onOpenRack: (name: string) => void;
 }) {
-  if (rows === null) return null;
+  if (rows === null) {
+    return (
+      <div className="drawer">
+        <div className="drawer-title">
+          <span className="t-title">{sku}</span>
+        </div>
+        <div className="t-body" style={{ color: "var(--ink-muted)" }}>
+          Searching…
+        </div>
+      </div>
+    );
+  }
   const places = rows.trolleyRows.length + rows.zoneRows.length;
   const total = [...rows.trolleyRows, ...rows.zoneRows].reduce((a, r) => a + r.qty, 0);
   const STATUS_WORD: Record<string, string> = { moving: "Moving", idle: "Idle", last_seen: "Last seen" };
@@ -375,24 +368,24 @@ function SearchDrawer({
       {rows.trolleyRows.map((r) => (
         <button
           type="button"
-          key={r.id}
+          key={r.location}
           className="search-row"
-          onClick={() => onOpenTrolley(r.id)}
+          onClick={() => onOpenTrolley(r.location)}
         >
-          <strong>{r.id}</strong>
-          <span className="t-small">{STATUS_WORD[r.status] ?? r.status}</span>
+          <strong>{r.location}</strong>
+          <span className="t-small">{STATUS_WORD[r.status ?? ""] ?? ""}</span>
           <span>{r.qty}</span>
         </button>
       ))}
       {rows.zoneRows.map((r) => (
         <button
           type="button"
-          key={`${r.zone}-${r.level}`}
+          key={`${r.location}-${r.level}`}
           className="search-row"
-          onClick={() => onOpenRack(r.zone)}
+          onClick={() => onOpenRack(r.location)}
         >
-          <strong>{r.zone}</strong>
-          {r.level !== null && <span className="t-small">Level {r.level}</span>}
+          <strong>{r.location}</strong>
+          {r.level != null && <span className="t-small">Level {r.level}</span>}
           <span>{r.qty}</span>
         </button>
       ))}

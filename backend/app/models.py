@@ -72,7 +72,7 @@ class Task:
     qty: int
     src: str
     dst: str
-    status: Literal["open", "accepted", "done"] = "open"
+    status: Literal["open", "accepted", "done", "cancelled"] = "open"
     accepted_ts: float | None = None
 
 

@@ -18,6 +18,10 @@ interface Props {
   zones: Zones;
   paused: boolean;
   nowMs: number;
+  /* demand rate per zone (cartons/min) from the 1 Hz forecast; colours the
+     rack level bars: --danger-fill below RUNOUT_ALERT_MIN, --warn-fill below
+     COVER_MIN, --idle otherwise (design 3.4 layer 3) */
+  forecastByZone: Record<string, number>;
   selectedTrolleyId: string | null;
   highlightIds: Set<string>;
   /* extra dashed route (e.g. STAGING → first search result), in projected pts */
@@ -27,6 +31,18 @@ interface Props {
 }
 
 const BOARD_H = 75;
+// mirror backend/app/config.py demo thresholds
+const COVER_MIN = 30;
+const RUNOUT_ALERT_MIN = 15;
+
+function barFill(count: number, ratePerMin: number): string {
+  if (count <= 0) return "var(--surface-sunk)";
+  if (ratePerMin <= 0) return "var(--idle)";
+  const minutes = count / ratePerMin;
+  if (minutes < RUNOUT_ALERT_MIN) return "var(--danger-fill)";
+  if (minutes < COVER_MIN) return "var(--warn-fill)";
+  return "var(--idle)";
+}
 
 function poly(points: Pt[]): string {
   return points.map((p) => `${p.sx},${p.sy}`).join(" ");
@@ -40,6 +56,7 @@ export default function FloorMap({
   zones,
   paused,
   nowMs,
+  forecastByZone,
   selectedTrolleyId,
   highlightIds,
   extraRoute,
@@ -148,6 +165,7 @@ export default function FloorMap({
           const faceH = 6;
           const total = rack.x1 - rack.x0;
           const stock = [1, 2, 3].reduce((acc, lvl) => acc + (levelStock.get(`${rack.name}:${lvl}`) ?? 0), 0);
+          const rate = forecastByZone[rack.name] ?? 0;
           const barH = 1.5;
           const gap = 0.35;
           const y0 = frontTopLeft.sy + 0.7;
@@ -185,7 +203,7 @@ export default function FloorMap({
                       width={total - 2}
                       height={barH}
                       rx={0.4}
-                      fill={n > 0 ? "var(--idle)" : "var(--surface-sunk)"}
+                      fill={barFill(n, rate)}
                       stroke="var(--border)"
                       strokeWidth={0.2}
                     />

@@ -34,12 +34,14 @@ def score(
     idle_loaded_trolleys = idle trolleys still holding cartons."""
     risk_min = 0.0
     rm = 0.0
-    for (sku, loc), stock in stock_by.items():
+    keys = set(stock_by) | {k for k in rates if k[1] == "FORWARD"}
+    for sku, loc in keys:
         if loc != "FORWARD":
             continue
         rate = rates.get((sku, loc), 0.0)
         if rate <= 0:
             continue
+        stock = stock_by.get((sku, loc), 0)
         unmet = max(0.0, rate * config.COVER_MIN - stock)
         risk_min += unmet / rate
         rm += unmet * config.rm_of(sku)
@@ -100,12 +102,14 @@ def plan(
 
     # Rule 1: FORWARD run-outs, most urgent first.
     urgent = []
-    for (sku, loc), stock in stock_by.items():
+    keys = set(stock_by) | {k for k in rates if k[1] == "FORWARD"}
+    for sku, loc in keys:
         if loc != "FORWARD":
             continue
         rate = rates.get((sku, loc), 0.0)
         if rate <= 0:
             continue
+        stock = stock_by.get((sku, loc), 0)
         minutes = stock / rate
         if minutes < config.RUNOUT_ALERT_MIN:
             urgent.append((minutes, sku, stock, rate))

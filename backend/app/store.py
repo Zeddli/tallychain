@@ -1,16 +1,17 @@
 """SQLite event log + in-memory state; single source of truth.
 
-Task 3 skeleton: observations go into the `event` table (one transaction per
-POST via executemany) and trolley states are derived. Task 4 wires carton
-movement into add_observations.
+Observations go into the `event` table (one transaction per POST via
+executemany); trolley, carton, alert and task state is derived in memory.
 """
 
 import json
 import sqlite3
 import threading
+import time
+from dataclasses import replace
 
 from backend.app import config, tracking, cartons
-from backend.app.models import Alert, CartonState, Observation, PickWave, Task, TrolleyState
+from backend.app.models import Alert, CartonState, Observation, PickWave, StrategyPlan, Task, TrolleyState
 
 
 class Store:
@@ -27,6 +28,12 @@ class Store:
         self.tasks: dict[str, Task] = {}
         self.waves: list[PickWave] = []
         self.events: list[dict] = []
+        self.current_plan: StrategyPlan | None = None
+        self.plan_signature: tuple | None = None
+        # stable-id alerts currently true (runout / delay), updated in place
+        self.active_runout: dict[str, Alert] = {}
+        self.active_delays: dict[str, Alert] = {}
+        self.task_seq = 0
         self._lock = threading.Lock()
 
     def add_observations(self, obs: list[Observation]) -> None:
@@ -89,6 +96,27 @@ class Store:
     def _refresh_trolley_contents(self) -> None:
         for t in self.trolleys.values():
             t.contents = tracking.contents(t, self.cartons)
+
+    def stock_by_zone(self) -> dict[tuple[str, str], int]:
+        """(sku, zone) -> count of non-missing cartons parked in that zone
+        (cartons riding a trolley are not zone stock)."""
+        counts: dict[tuple[str, str], int] = {}
+        for c in self.cartons.values():
+            if c.missing or c.location not in config.ZONES:
+                continue
+            key = (c.sku, c.location)
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
+    def new_task_id(self, base: str) -> str:
+        self.task_seq += 1
+        return f"{base}#{self.task_seq}"
+
+    def create_task(self, action: Task) -> Task:
+        """Instantiate a plan action as a real open task with a unique id."""
+        task = replace(action, id=self.new_task_id(action.id), ts=time.time())
+        self.tasks[task.id] = task
+        return task
 
     def close(self) -> None:
         self.conn.close()

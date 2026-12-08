@@ -79,7 +79,9 @@ def runout_alerts(
     RUNOUT_ALERT_MIN. rm_at_risk = the unmet demand inside COVER_MIN,
     valued in RM."""
     alerts: list[Alert] = []
-    for (sku, loc), stock in sorted(stock_by.items()):
+    keys = set(stock_by) | set(picks_by)
+    for sku, loc in sorted(keys):
+        stock = stock_by.get((sku, loc), 0)
         picks = picks_by.get((sku, loc), [])
         rate = rate_per_min(picks, now, waves, sku, loc)
         if rate == 0.0:
