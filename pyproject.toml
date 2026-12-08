@@ -1,0 +1,17 @@
+[project]
+name = "tallychain"
+version = "0.1.0"
+description = "AI camera warehouse tracking for FMCG demo (AI NXT 2026 Challenge 03)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "opencv-contrib-python>=4.8",
+    "numpy",
+    "httpx",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
