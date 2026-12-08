@@ -82,3 +82,14 @@ class PickWave:
     end_ts: float
     sku: str
     location: str
+
+
+@dataclass
+class StrategyPlan:
+    ts: float
+    actions: list[Task]
+    reasons: list[str]
+    score_before: dict[str, float]
+    score_after: dict[str, float]
+    # set when TALLY_AUTO_APPLY created the actions as tasks on broadcast
+    auto_applied: bool = False
