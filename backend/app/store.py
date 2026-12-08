@@ -9,7 +9,7 @@ import json
 import sqlite3
 import threading
 
-from backend.app import config, tracking
+from backend.app import config, tracking, cartons
 from backend.app.models import Alert, CartonState, Observation, PickWave, Task, TrolleyState
 
 
@@ -65,7 +65,15 @@ class Store:
             for o in trolley_obs:
                 tid = config.TROLLEY_MARKERS[o.marker_id]
                 self.trolleys[tid] = tracking.update_trolley(self.trolleys.get(tid), o)
-            # Task 4: carton movement handled here via cartons.update
+            if carton_obs:
+                self.cartons, moves = cartons.update(self.cartons, carton_obs, self.trolleys)
+                for ev in moves:
+                    self.events.append(ev)
+                    self.conn.execute(
+                        "INSERT INTO event(ts, type, payload) VALUES (?, ?, ?)",
+                        (ev["ts"], ev["type"], json.dumps(ev)),
+                    )
+                self.conn.commit()
             self._refresh_trolley_contents()
 
     def _refresh_trolley_contents(self) -> None:
