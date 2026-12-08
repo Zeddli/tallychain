@@ -313,8 +313,10 @@ export default function Dashboard() {
       </div>
 
       <footer className="footer">
-        {/* /connect (QR codes) arrives with Task 9 */}
-        <span>Connect phones</span>
+        {/* /connect: QR codes for the runner and picker phones */}
+        <a className="btn btn-text" href="/connect">
+          Connect phones
+        </a>
         <span>Demo data: Live camera</span>
       </footer>
 

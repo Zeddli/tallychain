@@ -1,12 +1,18 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import Dashboard from "./pages/Dashboard";
+import Runner from "./pages/Runner";
+import Picker from "./pages/Picker";
+import Connect from "./pages/Connect";
 
 export default function App() {
   return (
     <Routes>
       <Route path="/dashboard" element={<Dashboard />} />
+      <Route path="/runner" element={<Runner />} />
+      <Route path="/picker" element={<Picker />} />
+      <Route path="/connect" element={<Connect />} />
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
-      {/* /runner, /picker (Task 9), /simulate (Task 9b) are added later */}
+      {/* /simulate (Task 9b) is added later */}
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );

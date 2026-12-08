@@ -1,0 +1,17 @@
+{
+  "name": "TallyChain",
+  "short_name": "TallyChain",
+  "description": "FMCG warehouse tracking: runner and picker apps",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#1D4ED8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
