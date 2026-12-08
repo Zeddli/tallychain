@@ -76,6 +76,16 @@ class Store:
                 self.conn.commit()
             self._refresh_trolley_contents()
 
+    def log_event(self, type_: str, payload: dict) -> None:
+        """Append a non-observation event (handover, scale, ...) to the log."""
+        with self._lock:
+            self.events.append({"type": type_, **payload})
+            self.conn.execute(
+                "INSERT INTO event(ts, type, payload) VALUES (?, ?, ?)",
+                (payload.get("ts", 0.0), type_, json.dumps(payload)),
+            )
+            self.conn.commit()
+
     def _refresh_trolley_contents(self) -> None:
         for t in self.trolleys.values():
             t.contents = tracking.contents(t, self.cartons)
