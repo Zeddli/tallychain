@@ -1,0 +1,89 @@
+/* TallyChain design tokens — copied from
+   docs/design/2026-12-08-tallychain-frontend-design.md section 2.
+   Light theme only. Colour is never the only signal: status always also
+   carries an icon and a word. */
+
+:root {
+  /* Surfaces */
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-sunk: #f1f5f9;
+  --border: #cbd5e1;
+
+  /* Text */
+  --ink: #0f172a;
+  --ink-muted: #475569;
+
+  /* Action (the only blue used for interaction) */
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --primary-tint: #eff6ff;
+
+  /* Status */
+  --moving: #2563eb;
+  --idle: #64748b;
+  --warn: #b45309;
+  --warn-fill: #f59e0b;
+  --warn-tint: #fffbeb;
+  --danger: #b91c1c;
+  --danger-fill: #dc2626;
+  --danger-tint: #fef2f2;
+  --delay: #c2410c;
+  --ok: #15803d;
+  --ok-tint: #f0fdf4;
+
+  /* Map */
+  --zone-fill: #e2e8f0;
+  --zone-label: #334155;
+  --rack: #94a3b8;
+
+  /* Type scale (size / line-height / weight) */
+  --t-display-size: 32px;
+  --t-display-lh: 40px;
+  --t-title-size: 22px;
+  --t-title-lh: 28px;
+  --t-body-size: 16px;
+  --t-body-lh: 24px;
+  --t-label-size: 14px;
+  --t-label-lh: 20px;
+  --t-small-size: 13px;
+  --t-small-lh: 18px;
+
+  /* Radius + the one shadow (side drawer and toasts only) */
+  --r: 8px;
+  --r-pill: 999px;
+  --shadow-drawer: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+body {
+  font-family: "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-display {
+  font-size: var(--t-display-size);
+  line-height: var(--t-display-lh);
+  font-weight: 700;
+}
+.t-title {
+  font-size: var(--t-title-size);
+  line-height: var(--t-title-lh);
+  font-weight: 600;
+}
+.t-body {
+  font-size: var(--t-body-size);
+  line-height: var(--t-body-lh);
+  font-weight: 400;
+}
+.t-label {
+  font-size: var(--t-label-size);
+  line-height: var(--t-label-lh);
+  font-weight: 500;
+}
+.t-small {
+  font-size: var(--t-small-size);
+  line-height: var(--t-small-lh);
+  font-weight: 400;
+}
