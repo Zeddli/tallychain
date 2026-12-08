@@ -18,6 +18,8 @@ interface Props {
 }
 
 const SIZE = 6.4; // viewBox units (~32 px on the reference screen)
+// transparent hit rect: >= 44 x 44 px on screen (design 2.6 tap-target rule)
+const HIT = 10;
 
 export default function Trolley({
   trolley,
@@ -80,6 +82,14 @@ export default function Trolley({
       onKeyDown={onKey}
     >
       <title>{skuTooltip ? `${trolley.id}\n${skuTooltip}` : trolley.id}</title>
+      <rect
+        x={-HIT / 2}
+        y={-HIT / 2}
+        width={HIT}
+        height={HIT}
+        fill="transparent"
+        stroke="none"
+      />
       {highlighted && (
         <circle r={half + 2.5} fill="var(--primary-tint)" stroke="none" />
       )}
