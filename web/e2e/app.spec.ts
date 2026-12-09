@@ -56,14 +56,20 @@ test("scan page assigns a carton to T1 by number", async ({ page, request }) => 
   expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
 });
 
-test("what-if simulator runs and shows before/after", async ({ page }) => {
+test("what-if simulator runs, replays, and shows before/after", async ({ page }) => {
   const errors = watch(page);
   await page.goto("/whatif", { waitUntil: "domcontentloaded" });
   const trolleys = page.getByLabel(/trolleys/i);
   await trolleys.fill("5");
   await page.getByRole("button", { name: /^run/i }).click();
-  await expect(page.getByText("Before", { exact: true })).toBeVisible({ timeout: 15_000 });
+  // the replay starts on its own and offers the playback bar
+  await expect(page.getByLabel(/replay position/i)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByLabel(/shift counters/i).first()).toBeVisible();
+  // the metric table appears once the replay reaches the end of the shift
+  await expect(page.getByText("Before", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("After", { exact: true })).toBeVisible();
+  // the explanation loads in parallel; the placeholder must be gone by the end
+  await expect(page.getByText(/AI is analysing/i)).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByText(/could not reach/i)).toHaveCount(0);
   expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
 });

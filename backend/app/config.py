@@ -123,8 +123,11 @@ TASK_ETA_S = 90.0
 COVER_MIN = 30.0  # strategy refills to 30 minutes of demand
 TARGET_EMPTY_TROLLEYS_NEAR_RACK_A = 1  # idle empty trolleys within NEAR_RACK_CM
 REORDER_LEAD_MIN = 60.0
-SIM_FETCH_MIN = 3.0
-SIM_MOVE_MIN = 5.0
+# what-if model trip times (minutes): a pick round trip and a replenishment
+# trip. Calibrated so the baseline floor (1 trolley, 30 picks/h) runs busy
+# but not saturated: wait in the tens of seconds, utilisation ~70%.
+SIM_FETCH_MIN = 2.0
+SIM_MOVE_MIN = 1.3
 
 
 def sku_of(marker_id: int) -> str | None:
