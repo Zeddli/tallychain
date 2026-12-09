@@ -8,6 +8,9 @@ never changes a quantity.
 """
 
 import os
+import pwd
+import subprocess
+import threading
 from dataclasses import asdict
 
 import httpx
@@ -60,6 +63,81 @@ def _hunyuan_chat(prompt: str) -> str | None:
         return None
 
 
+# --- Tencent CodeBuddy CLI ------------------------------------------------
+# No Hunyuan API key? The backend asks the CodeBuddy CLI (already logged in
+# on this laptop) instead. Hunyuan ("hy3") is used when the account has it;
+# otherwise the account's default CodeBuddy model. TALLY_AI_CLI=0 disables it.
+CODEBUDDY_BIN = os.environ.get(
+    "CODEBUDDY_BIN",
+    "/home/zhijian/.nvm/versions/node/v24.10.0/bin/codebuddy",
+)
+CODEBUDDY_TIMEOUT_S = 25.0
+_cb_model = {"name": os.environ.get("TALLY_CB_MODEL", "default-model")}
+
+
+def _cli_enabled() -> bool:
+    return os.environ.get("TALLY_AI_CLI", "1") != "0" and os.path.exists(CODEBUDDY_BIN)
+
+
+def _cli_env() -> dict:
+    env = dict(os.environ)
+    try:
+        env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        pass
+    env["PATH"] = os.path.dirname(CODEBUDDY_BIN) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _codebuddy_run(prompt: str, model: str, timeout: float) -> str | None:
+    try:
+        r = subprocess.run(
+            [CODEBUDDY_BIN, "-p", "--model", model, "--tools", "", prompt],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd="/tmp",
+            env=_cli_env(),
+        )
+    except Exception:
+        return None
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or not out or "service info not found" in out:
+        return None
+    return out
+
+
+def _codebuddy_chat(prompt: str) -> tuple[str, str] | None:
+    """(text, source) from the CodeBuddy CLI, None on any failure."""
+    if not _cli_enabled():
+        return None
+    model = _cb_model["name"]
+    text = _codebuddy_run(f"{_HUNYUAN_SYSTEM}\n\n{prompt}", model, CODEBUDDY_TIMEOUT_S)
+    if not text:
+        return None
+    return text, ("hunyuan" if model.startswith("hy") else "codebuddy")
+
+
+def probe_codebuddy_hunyuan() -> None:
+    """Background check at startup: switch to Hunyuan if the account has it."""
+    if not _cli_enabled() or "TALLY_CB_MODEL" in os.environ:
+        return
+
+    def run() -> None:
+        if _codebuddy_run("Reply with OK.", "hy3", 30.0):
+            _cb_model["name"] = "hy3"
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _ai_chat(prompt: str) -> tuple[str, str] | None:
+    """Hunyuan API (when a key is set), else the CodeBuddy CLI."""
+    text = _hunyuan_chat(prompt)
+    if text:
+        return text, "hunyuan"
+    return _codebuddy_chat(prompt)
+
+
 def _template(plan: StrategyPlan) -> str:
     if not plan.actions:
         return "Nothing needs moving right now."
@@ -108,9 +186,9 @@ def explain_replenish(summary: str, steps: list[str], shortages: list[dict]) -> 
             f"Planned steps: {'; '.join(steps)}. "
             "Explain briefly why this replenishment plan makes sense."
         )
-        text = _hunyuan_chat(prompt)
-        if text:
-            return text, "hunyuan"
+        got = _ai_chat(prompt)
+        if got:
+            return got
     return _replenish_template(summary, steps), "rules"
 
 
@@ -158,7 +236,7 @@ def explain_whatif(
         f"{after}. Deltas: {deltas}. Explain in 2-3 short sentences what "
         "the change does to the shift."
     )
-    text = _hunyuan_chat(prompt)
-    if text:
-        return text, "hunyuan"
+    got = _ai_chat(prompt)
+    if got:
+        return got
     return _whatif_template(before_params, after_params, before, after), "rules"

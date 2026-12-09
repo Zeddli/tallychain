@@ -20,7 +20,7 @@ from dataclasses import asdict
 
 from fastapi import FastAPI
 
-from backend.app import cartons, config, delays, forecast, strategy, tracking
+from backend.app import cartons, config, delays, explain, forecast, strategy, tracking
 from backend.app.api import ConnectionManager, add_routes
 from backend.app.models import Alert
 from backend.app.store import Store
@@ -273,6 +273,7 @@ def create_app(store: Store | None = None, run_tick_loop: bool = True) -> FastAP
         if config.SEED_DEMO_INVENTORY:
             app.state.store.seed_inventory()
         app.state.frames = {}  # latest camera JPEG per cam ("overhead", "rack")
+        explain.probe_codebuddy_hunyuan()  # use Hunyuan via CodeBuddy if enabled
         stop_event = None
         if run_tick_loop:
             loop = asyncio.get_running_loop()

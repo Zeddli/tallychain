@@ -185,7 +185,7 @@ function AlertCardWrapper({
       <div className="actions">
         {a.kind === "shortage" ? (
           <button type="button" className="btn btn-primary" onClick={openPlan} disabled={planLoading}>
-            {planLoading ? "Building plan…" : "Replenish plan"}
+            {planLoading ? "AI is analysing…" : "Replenish plan"}
           </button>
         ) : sent ? (
           <span className="t-small" style={{ color: "var(--ok)", fontWeight: 600 }}>
@@ -221,6 +221,9 @@ function AlertCardWrapper({
           <div className="t-body ai-rec-text">{plan.explain}</div>
           {plan.source === "hunyuan" && (
             <div className="ai-rec-caption">Powered by Tencent Hunyuan</div>
+          )}
+          {plan.source === "codebuddy" && (
+            <div className="ai-rec-caption">AI by Tencent CodeBuddy</div>
           )}
         </div>
       )}

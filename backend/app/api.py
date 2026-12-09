@@ -771,8 +771,9 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         | "rules")."""
         store = request.app.state.store
         plan = replenish.build_plan(store)
-        explanation, source = explain.explain_replenish(
-            plan["summary"], plan["steps"], plan["shortages"]
+        # the AI call can take ~10 s: run it off the event loop
+        explanation, source = await asyncio.to_thread(
+            explain.explain_replenish, plan["summary"], plan["steps"], plan["shortages"]
         )
         return {
             "summary": plan["summary"],
@@ -799,8 +800,8 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         before = simulate(before_params)
         after = simulate(after_params)
         deltas = {k: round(after[k] - before[k], 1) for k in WHATIF_METRIC_KEYS}
-        explanation, source = explain.explain_whatif(
-            asdict(before_params), asdict(after_params), before, after
+        explanation, source = await asyncio.to_thread(
+            explain.explain_whatif, asdict(before_params), asdict(after_params), before, after
         )
         return {
             "before_params": asdict(before_params),

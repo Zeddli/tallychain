@@ -270,7 +270,7 @@ export default function WhatIf() {
             cameras={proposed.cameras}
           />
           <button type="button" className="btn btn-primary sim-run" disabled={running} onClick={run}>
-            <Play size={16} /> {running ? "Running…" : "Run simulation"}
+            <Play size={16} /> {running ? "Simulating + AI analysis…" : "Run simulation"}
           </button>
         </section>
       </div>
@@ -313,6 +313,9 @@ export default function WhatIf() {
             <span className="t-body">{result.explain}</span>
             {result.source === "hunyuan" && (
               <div className="ai-rec-caption">Powered by Tencent Hunyuan</div>
+          )}
+          {result.source === "codebuddy" && (
+            <div className="ai-rec-caption">AI by Tencent CodeBuddy</div>
             )}
           </div>
         </>
