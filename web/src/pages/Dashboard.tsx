@@ -10,6 +10,7 @@ import { apiGet, apiPost } from "../api";
 import AlertList from "../panels/AlertList";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
+import StockOverview from "../panels/StockOverview";
 import StrategyPanel from "../panels/StrategyPanel";
 import TrolleyPanel from "../panels/TrolleyPanel";
 import { fmtPlace, fmtRM } from "../format";
@@ -306,6 +307,15 @@ export default function Dashboard() {
                     Got it
                   </button>
                 </div>
+              )}
+              {data !== null && (
+                <StockOverview
+                  cartons={cartons}
+                  racks={racks}
+                  trolleys={trolleys}
+                  alerts={alerts}
+                  onOpenSku={openSearch}
+                />
               )}
               <h2>Needs you now</h2>
               <StrategyPanel planState={tally.planState} />

@@ -1532,4 +1532,80 @@ body,
   color: var(--ink-muted);
 }
 
+/* ---- warehouse stock panel (right column) ---- */
+
+.stock-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: var(--t-small-size);
+}
+.stock-table th,
+.stock-table td {
+  padding: 4px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.stock-table thead th {
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--border);
+}
+.stock-col-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stock-table tbody th,
+.stock-table tfoot th {
+  text-align: left;
+  font-weight: 600;
+}
+.stock-table tfoot th,
+.stock-table tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+}
+.stock-row {
+  cursor: pointer;
+}
+.stock-row:hover {
+  background: var(--surface-sunk);
+}
+.stock-low {
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-weight: 600;
+}
+.stock-flash {
+  animation: stock-flash 1.2s ease-out;
+}
+@keyframes stock-flash {
+  0% {
+    background: var(--warn-fill);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stock-flash {
+    animation: none;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 

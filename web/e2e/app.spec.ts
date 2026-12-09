@@ -90,6 +90,31 @@ test("setup page tabs render", async ({ page }) => {
   await page.getByRole("tab", { name: "Rack camera", exact: true }).click();
 });
 
+test("warehouse stock panel totals match /state cartons", async ({ page, request }) => {
+  const errors = watch(page);
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+  const panel = page.getByTestId("stock-overview");
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText("Warehouse stock")).toBeVisible();
+
+  const s = await (await request.get("http://localhost:8000/state")).json();
+  const cartons: any[] = s.cartons ?? [];
+  // one row per SKU in /state, plus the totals footer row
+  const skus = [...new Set(cartons.map((c) => c.sku))].sort();
+  for (const sku of skus) {
+    await expect(panel.locator("tbody tr").filter({ hasText: sku })).toBeVisible();
+  }
+  // a column per rack in /state
+  for (const r of s.racks ?? []) {
+    const words = r.id.replace("RACK-", "Rack ");
+    await expect(panel.locator("thead th").filter({ hasText: words })).toBeVisible();
+  }
+  // footer grand total equals the number of cartons in /state
+  const grand = await panel.locator("tfoot tr").first().innerText();
+  expect(Number(grand.trim().split(/\s+/).pop())).toBe(cartons.length);
+  expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
+});
+
 test("dashboard nav links reach what-if and setup", async ({ page }) => {
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await page.getByRole("link", { name: /what-if/i }).first().click();
