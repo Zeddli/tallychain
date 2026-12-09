@@ -1,0 +1,5 @@
+# Optional, only needed for `python -m ml.train` / `python -m ml.detect`.
+# Install with: pip install -r ml/requirements.txt
+# Capture (ml/capture.py) and autolabel (ml/autolabel.py) only need
+# opencv-contrib-python + numpy, already in the main project deps.
+ultralytics
