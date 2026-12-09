@@ -127,8 +127,8 @@ function usePointerCursor() {
 
 type ViewName = "3d" | "top";
 const VIEWS: Record<ViewName, { pos: [number, number, number] }> = {
-  "3d": { pos: [0, 85, 95] },
-  top: { pos: [0, 150, 0.01] },
+  "3d": { pos: [0, 120, 150] },
+  top: { pos: [0, 200, 0.01] },
 };
 
 function Rig({ view, reduced }: { view: { name: ViewName; n: number }; reduced: boolean }) {
@@ -137,7 +137,7 @@ function Rig({ view, reduced }: { view: { name: ViewName; n: number }; reduced: 
   useEffect(() => {
     const pos = VIEWS[view.name].pos;
     camera.position.set(pos[0], pos[1], pos[2]);
-    ref.current?.target.set(0, 0, 0);
+    ref.current?.target.set(0, 12, 0);
     ref.current?.update();
   }, [view, camera]);
   return (
