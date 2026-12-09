@@ -2,8 +2,9 @@
 
 Observations go into the `event` table (one transaction per POST via
 executemany); trolley, rack, carton, alert and task state is derived in
-memory. Rack positions are the mean board position of the rack's shelf
-markers as seen by the overhead camera, falling back to config defaults.
+memory. Rack positions come from calibration (POST /calibration/racks via
+the /setup page, persisted in calibration.json), falling back to config
+defaults until calibrated.
 """
 
 import json
@@ -12,7 +13,7 @@ import threading
 import time
 from dataclasses import asdict, replace
 
-from backend.app import config, tracking, cartons
+from backend.app import calibration, config, tracking, cartons
 from backend.app.models import Alert, CartonState, Observation, PickWave, RackState, StrategyPlan, Task, TrolleyState
 
 
@@ -84,11 +85,6 @@ class Store:
                 if o.ts > self.last_obs_ts.get(o.source, float("-inf")):
                     self.last_obs_ts[o.source] = o.ts
             trolley_obs = [o for o in ordered if o.marker_id in config.TROLLEY_MARKERS]
-            shelf_obs = [
-                o
-                for o in ordered
-                if o.marker_id in config.SHELF_MARKERS and o.source == "cctv"
-            ]
             carton_obs = [
                 o
                 for o in ordered
@@ -97,8 +93,6 @@ class Store:
             for o in trolley_obs:
                 tid = config.TROLLEY_MARKERS[o.marker_id]
                 self.trolleys[tid] = tracking.update_trolley(self.trolleys.get(tid), o)
-            if shelf_obs:
-                self._update_rack_positions(shelf_obs)
             if carton_obs:
                 self.cartons, moves = cartons.update(
                     self.cartons, carton_obs, self.trolleys, self.racks
@@ -112,19 +106,21 @@ class Store:
                 self.conn.commit()
             self._refresh_trolley_contents()
 
-    def _update_rack_positions(self, shelf_obs: list[Observation]) -> None:
-        """Rack position = mean board position of its shelf markers this batch."""
-        by_rack: dict[str, list[tuple[float, float]]] = {}
-        for o in shelf_obs:
-            rack = config.SHELF_MARKERS[o.marker_id][0]
-            by_rack.setdefault(rack, []).append((o.x, o.y))
-        for rack, points in by_rack.items():
-            state = self.racks.get(rack)
-            if state is None:
-                continue
-            x = sum(p[0] for p in points) / len(points)
-            y = sum(p[1] for p in points) / len(points)
-            self.racks[rack] = replace(state, x=x, y=y)
+    def apply_calibration_racks(self, racks: list[dict], persist: bool = True) -> dict[str, RackState]:
+        """Install racks calibrated in /setup ({"id","x","y","w","h"} cm).
+
+        The first rack is the pick face. Persists to calibration.json unless
+        persist=False (used at start-up, the file is already the source).
+        """
+        if persist:
+            racks = calibration.save_racks(racks)
+        self.racks = {
+            r["id"]: RackState(
+                id=r["id"], x=r["x"], y=r["y"], levels=config.RACK_LEVELS, w=r["w"], h=r["h"]
+            )
+            for r in racks
+        }
+        return self.racks
 
     def set_floor(self, w: float, h: float) -> bool:
         """Floor plan size in cm from the overhead camera; True when changed."""

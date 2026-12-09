@@ -38,11 +38,16 @@ export default function Dashboard() {
   const [searchRows, setSearchRows] = useState<SearchRow[] | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [hintSeen, setHintSeen] = useState(() => window.localStorage.getItem(HINT_KEY) === "1");
+  // first-run hint until racks are calibrated in /setup
+  const [needsSetup, setNeedsSetup] = useState(false);
   const prevStatus = useRef(tally.status);
 
   useEffect(() => {
     store.connect();
     const i = window.setInterval(() => setNowMs(Date.now()), 200);
+    apiGet<{ racks: unknown[] }>("/calibration/racks")
+      .then((r) => setNeedsSetup(r.racks.length === 0))
+      .catch(() => setNeedsSetup(false));
     return () => window.clearInterval(i);
   }, []);
 
@@ -247,6 +252,17 @@ export default function Dashboard() {
         <aside className="right-col" aria-label="Needs you now">
           {drawer === null ? (
             <>
+              {needsSetup && (
+                <div className="hint-line">
+                  <span>
+                    No racks set up yet. Open <strong>Set up racks</strong> (in
+                    the footer) to draw them on the table camera.
+                  </span>
+                  <a className="btn btn-text" href="/setup">
+                    Set up racks
+                  </a>
+                </div>
+              )}
               {!hintSeen && (
                 <div className="hint-line">
                   <span>
@@ -336,6 +352,9 @@ export default function Dashboard() {
         {/* /connect: QR codes for the runner and picker phones */}
         <a className="btn btn-text" href="/connect">
           Connect phones
+        </a>
+        <a className="btn btn-text" href="/setup">
+          Set up racks
         </a>
         <span>Demo data: Live camera</span>
       </footer>

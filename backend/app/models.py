@@ -23,6 +23,9 @@ class RackState:
     x: float
     y: float
     levels: int
+    # footprint in cm from /calibration/racks (x, y is the centre)
+    w: float = 30.0
+    h: float = 14.0
 
 
 @dataclass

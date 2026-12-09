@@ -61,7 +61,7 @@ SHELF_MARKERS: dict[int, tuple[str, int, str]] = {
 
 # Racks: default floor position (x, y centre in cm) used until racks are
 # calibrated via POST /calibration/racks (the /setup page).
-RACK_LEVELS = 3
+RACK_LEVELS = 4
 RACK_DEFAULTS: dict[str, tuple[float, float]] = {
     RACK_A: (44.0, 12.0),
     RACK_B: (12.0, 12.0),

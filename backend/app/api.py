@@ -19,14 +19,17 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
+    Response,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
 
-from backend.app import explain, search
+from backend.app import calibration, explain, search
 from backend.app import config
 from backend.app.models import Alert, Observation, PickWave, Task
+
+_RACK_LETTERS = ("A", "B", "C", "D")  # first rack = pick face RACK-A
 
 
 class ConnectionManager:
@@ -240,6 +243,60 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         if store.set_floor(float(w), float(h)):
             await manager.broadcast({"type": "floor", "data": dict(store.floor)})
         return {"floor": store.floor}
+
+    # ---- table calibration (/setup page; the camera frames stay on the laptop) ----
+
+    @app.post("/calibration/frame")
+    async def post_calibration_frame(request: Request, cam: str = "overhead") -> dict:
+        """Latest JPEG from a vision worker, kept in memory only."""
+        if cam not in ("overhead", "rack"):
+            raise HTTPException(status_code=422, detail="cam must be overhead or rack")
+        body = await request.body()
+        if not body:
+            raise HTTPException(status_code=422, detail="empty frame")
+        request.app.state.frames[cam] = body
+        return {"ok": True}
+
+    @app.get("/calibration/snapshot")
+    async def calibration_snapshot(request: Request, cam: str = "overhead"):
+        frame = request.app.state.frames.get(cam)
+        if frame is None:
+            raise HTTPException(status_code=404, detail="no frame yet; is the worker running?")
+        return Response(content=frame, media_type="image/jpeg")
+
+    @app.get("/calibration/racks")
+    async def get_calibration_racks(request: Request) -> dict:
+        return {"racks": calibration.load_racks()}
+
+    @app.post("/calibration/racks")
+    async def post_calibration_racks(request: Request, racks: list[dict]) -> dict:
+        """Racks drawn in /setup: [{"id"?,"x","y","w","h"}] in floor cm.
+
+        Ids are assigned by list order (first = pick face RACK-A); 1-4 racks.
+        """
+        if not isinstance(racks, list) or not 1 <= len(racks) <= len(_RACK_LETTERS):
+            raise HTTPException(status_code=422, detail=f"1-{len(_RACK_LETTERS)} racks required")
+        store = request.app.state.store
+        cleaned = []
+        for i, r in enumerate(racks):
+            try:
+                cleaned.append(
+                    {
+                        "id": f"RACK-{_RACK_LETTERS[i]}",
+                        "x": float(r["x"]),
+                        "y": float(r["y"]),
+                        "w": float(r["w"]),
+                        "h": float(r["h"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="each rack needs x, y, w, h")
+        if any(r["w"] <= 0 or r["h"] <= 0 for r in cleaned):
+            raise HTTPException(status_code=422, detail="rack w and h must be positive")
+        store.apply_calibration_racks(cleaned)
+        for rack in store.racks.values():
+            await manager.broadcast({"type": "rack", "data": asdict(rack)})
+        return {"racks": store.racks_payload()}
 
     @app.get("/state")
     async def get_state(request: Request) -> dict:

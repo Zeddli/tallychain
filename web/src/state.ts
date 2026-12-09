@@ -137,6 +137,12 @@ class TallyStore {
       case "floor":
         this.data = { ...this.data, floor: msg.data };
         break;
+      case "rack":
+        this.data = {
+          ...this.data,
+          racks: upsertById(this.data.racks, msg.data, (r) => r.id),
+        };
+        break;
       case "trolley":
         this.data = {
           ...this.data,

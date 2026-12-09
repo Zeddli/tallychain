@@ -494,11 +494,11 @@ def test_demo_scenario_end_state(tmp_path):
             tick(store, float(t))
         state = client.get("/state").json()
 
-    # racks got their live positions from the shelf markers
+    # racks come from calibration (tests use the config defaults until /setup)
     racks = {r["id"]: r for r in state["racks"]}
     assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (44.0, 12.0)
     assert (racks["RACK-B"]["x"], racks["RACK-B"]["y"]) == (12.0, 12.0)
-    assert racks["RACK-A"]["levels"] == 3
+    assert racks["RACK-A"]["levels"] == 4
 
     by_id = {t["id"]: t for t in state["trolleys"]}
     t3 = by_id["T3"]

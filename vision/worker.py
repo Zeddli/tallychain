@@ -28,6 +28,7 @@ from vision import board, rack_view, scale
 POST_INTERVAL_S = 0.1  # <= 10 Hz
 HOMOGRAPHY_EVERY_N_FRAMES = 30
 SCALE_PERSIST_MIN_CHANGE = 0.02  # persist px_per_cm after >2% change
+FRAME_POST_INTERVAL_S = 0.5  # latest JPEG -> /calibration/frame (the /setup page)
 
 
 def make_detector() -> cv2.aruco.ArucoDetector:
@@ -159,6 +160,7 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                 continue
             frame_no += 1
             h_px, w_px = frame.shape[:2]
+            _post_frame(client, api, frame, "rack" if mode == "rack" else "overhead", dry_run)
             detections = detect(detector, frame)
             if mode == "rack":
                 obs = _rack_observations(
@@ -232,6 +234,31 @@ def _post_floor(client, api: str, w: float, h: float, dry_run: bool) -> None:
         client.post(f"{api}/floor", json={"w": round(w, 1), "h": round(h, 1)})
     except Exception:
         pass  # floor size is a nicety; observations still flow
+
+
+def _post_frame(client, api: str, frame, cam: str, dry_run: bool) -> None:
+    """Send the latest JPEG to the backend (kept in memory for /setup)."""
+    if client is None or dry_run:
+        return
+    now = time.monotonic()
+    if now - _post_frame.last < FRAME_POST_INTERVAL_S:
+        return
+    _post_frame.last = now
+    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+    if not ok:
+        return
+    try:
+        client.post(
+            f"{api}/calibration/frame",
+            params={"cam": cam},
+            content=buf.tobytes(),
+            headers={"Content-Type": "image/jpeg"},
+        )
+    except Exception:
+        pass  # the /setup snapshot is a nicety; observations still flow
+
+
+_post_frame.last = 0.0
 
 
 def main() -> None:

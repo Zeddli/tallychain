@@ -111,6 +111,7 @@ export interface ForecastEntry {
 export type WsMessage =
   | ({ type: "snapshot" } & Snapshot)
   | { type: "floor"; data: FloorSize }
+  | { type: "rack"; data: Rack }
   | { type: "trolley"; data: Trolley }
   | { type: "carton"; data: Carton }
   | { type: "alert"; data: Alert }

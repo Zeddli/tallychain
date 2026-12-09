@@ -3,6 +3,7 @@ import Dashboard from "./pages/Dashboard";
 import Runner from "./pages/Runner";
 import Picker from "./pages/Picker";
 import Connect from "./pages/Connect";
+import Setup from "./pages/Setup";
 
 export default function App() {
   return (
@@ -11,6 +12,7 @@ export default function App() {
       <Route path="/runner" element={<Runner />} />
       <Route path="/picker" element={<Picker />} />
       <Route path="/connect" element={<Connect />} />
+      <Route path="/setup" element={<Setup />} />
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
       {/* /simulate (Task 9b) is added later */}
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
