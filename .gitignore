@@ -3,6 +3,7 @@ __pycache__/
 *.db
 out/
 .venv/
+.venv3d/
 firmware/**/secrets.h
 calibration.json
 calibration.json.tmp

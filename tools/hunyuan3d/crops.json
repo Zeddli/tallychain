@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "comment": "Crop boxes are [x, y, w, h] in pixels, origin top-left of the source photo. prepare.py trims near-white margins after cropping, so boxes only need to be roughly right.",
+  "crops": {
+    "rack": {
+      "image": "scene_racks_front.png",
+      "box": [40, 50, 130, 188],
+      "note": "left rack of the side-by-side pair; wall at the very top of the photo is excluded"
+    },
+    "trolley": {
+      "image": "scene_racks_front.png",
+      "box": [150, 234, 185, 82],
+      "note": "tan trolley standing in front, bottom-right of the photo"
+    },
+    "carton": {
+      "image": "scene_carton_cube.png",
+      "box": [50, 48, 82, 78],
+      "note": "cube with the ArUco sticker held in a hand; fingers will intrude at the edges, a plain-background photo would give a cleaner model"
+    },
+    "rack_side": {
+      "image": "scene_rack_trolley_side.png",
+      "box": [30, 0, 135, 170],
+      "optional": true,
+      "note": "alternative single-rack view from the side photo"
+    },
+    "trolley_side": {
+      "image": "scene_rack_trolley_side.png",
+      "box": [168, 85, 100, 50],
+      "optional": true,
+      "note": "alternative trolley view from the side photo"
+    }
+  }
+}
