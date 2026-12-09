@@ -1,7 +1,13 @@
-"""All tunable constants: board, zones, SKUs, thresholds, marker ID plan.
+"""All tunable constants: board, racks, SKUs, thresholds, marker ID plan.
 
 Board is 120 x 75 cm, origin at the top-left corner marker.
 Coordinates everywhere are board centimetres.
+
+There are no zones. The floor plan is two racks and open floor:
+- RACK-A ("Rack A") is the pick face; the load cell sits here.
+- RACK-B ("Rack B") is the reserve rack.
+Rack positions come from the overhead camera (mean position of the rack's
+shelf markers) and fall back to RACK_DEFAULTS until seen.
 """
 
 # Board
@@ -19,30 +25,37 @@ TROLLEY_MARKERS: dict[int, str] = {10: "T1", 11: "T2", 12: "T3"}
 CARTON_ID_LO = 100
 CARTON_ID_HI = 249
 
+# Rack ids and the names used in alert text and UI copy.
+RACK_A = "RACK-A"
+RACK_B = "RACK-B"
+RACK_DISPLAY: dict[str, str] = {RACK_A: "Rack A", RACK_B: "Rack B"}
+RACK_IDS = (RACK_A, RACK_B)
+
 # Shelf-level markers: id -> (rack, level, "left"|"right").
 # Levels numbered from the bottom (level 1 = floor shelf).
+# Rack A (pick face): ids 26-31; Rack B (reserve): ids 20-25.
 SHELF_MARKERS: dict[int, tuple[str, int, str]] = {
-    20: ("RESERVE", 1, "left"),
-    21: ("RESERVE", 1, "right"),
-    22: ("RESERVE", 2, "left"),
-    23: ("RESERVE", 2, "right"),
-    24: ("RESERVE", 3, "left"),
-    25: ("RESERVE", 3, "right"),
-    26: ("FORWARD", 1, "left"),
-    27: ("FORWARD", 1, "right"),
-    28: ("FORWARD", 2, "left"),
-    29: ("FORWARD", 2, "right"),
-    30: ("FORWARD", 3, "left"),
-    31: ("FORWARD", 3, "right"),
+    20: (RACK_B, 1, "left"),
+    21: (RACK_B, 1, "right"),
+    22: (RACK_B, 2, "left"),
+    23: (RACK_B, 2, "right"),
+    24: (RACK_B, 3, "left"),
+    25: (RACK_B, 3, "right"),
+    26: (RACK_A, 1, "left"),
+    27: (RACK_A, 1, "right"),
+    28: (RACK_A, 2, "left"),
+    29: (RACK_A, 2, "right"),
+    30: (RACK_A, 3, "left"),
+    31: (RACK_A, 3, "right"),
 }
 
-# Zones: x ranges in cm, full board depth.
-ZONES: dict[str, tuple[float, float]] = {
-    "RESERVE": (0.0, 24.0),
-    "FORWARD": (24.0, 48.0),
-    "AISLE": (48.0, 84.0),
-    "STAGING": (84.0, 104.0),
-    "DISPATCH": (104.0, 120.0),
+# Racks: default board position (x, y centre in cm) and shelf count.
+# The store overwrites the position once the overhead camera sees the
+# rack's shelf markers (mean board position of the markers seen).
+RACK_LEVELS = 3
+RACK_DEFAULTS: dict[str, tuple[float, float]] = {
+    RACK_A: (44.0, 12.0),
+    RACK_B: (12.0, 12.0),
 }
 
 # SKUs by carton ID range: (id_lo, id_hi, sku, rm_per_carton)
@@ -58,15 +71,17 @@ SKU_RANGES: list[tuple[int, int, str, float]] = [
 IDLE_AFTER_S = 20.0
 LAST_SEEN_AMBER_S = 10.0
 CARTON_ON_TROLLEY_RADIUS_CM = 8.0
+RACK_RADIUS_CM = 10.0  # cctv: a carton this close to a rack position is on it
 MISSING_AFTER_S = 15.0
 RUNOUT_ALERT_MIN = 15.0  # minutes
 PICK_RATE_WINDOW_S = 600.0
 CONF_MIN = 0.8
-RESERVE_FLOOR = 2  # cartons per SKU per location
+RESERVE_FLOOR = 2  # cartons per SKU Rack B never goes below
 STALL_AFTER_S = 30.0
+NEAR_RACK_CM = 30.0  # "near Rack A" naming in alert text
 TASK_ETA_S = 90.0
 COVER_MIN = 30.0  # strategy refills to 30 minutes of demand
-TARGET_EMPTY_TROLLEYS: dict[str, int] = {"FORWARD": 1}
+TARGET_EMPTY_TROLLEYS_NEAR_RACK_A = 1  # idle empty trolleys within NEAR_RACK_CM
 REORDER_LEAD_MIN = 60.0
 SIM_FETCH_MIN = 3.0
 SIM_MOVE_MIN = 5.0
@@ -86,3 +101,8 @@ def rm_of(sku: str) -> float:
         if s == sku:
             return rm
     return 0.0
+
+
+def rack_display(rack_id: str) -> str:
+    """"Rack A" for "RACK-A"; the raw id for anything else."""
+    return RACK_DISPLAY.get(rack_id, rack_id)

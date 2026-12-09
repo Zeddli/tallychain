@@ -1,17 +1,26 @@
 """SQLite event log + in-memory state; single source of truth.
 
 Observations go into the `event` table (one transaction per POST via
-executemany); trolley, carton, alert and task state is derived in memory.
+executemany); trolley, rack, carton, alert and task state is derived in
+memory. Rack positions are the mean board position of the rack's shelf
+markers as seen by the overhead camera, falling back to config defaults.
 """
 
 import json
 import sqlite3
 import threading
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 from backend.app import config, tracking, cartons
-from backend.app.models import Alert, CartonState, Observation, PickWave, StrategyPlan, Task, TrolleyState
+from backend.app.models import Alert, CartonState, Observation, PickWave, RackState, StrategyPlan, Task, TrolleyState
+
+
+def default_racks() -> dict[str, RackState]:
+    return {
+        rack_id: RackState(id=rack_id, x=x, y=y, levels=config.RACK_LEVELS)
+        for rack_id, (x, y) in config.RACK_DEFAULTS.items()
+    }
 
 
 class Store:
@@ -22,6 +31,7 @@ class Store:
             "CREATE TABLE IF NOT EXISTS event(ts REAL, type TEXT, payload TEXT)"
         )
         self.conn.commit()
+        self.racks: dict[str, RackState] = default_racks()
         self.trolleys: dict[str, TrolleyState] = {}
         self.cartons: dict[int, CartonState] = {}
         self.alerts: list[Alert] = []
@@ -64,6 +74,11 @@ class Store:
 
             ordered = sorted(obs, key=lambda o: o.ts)
             trolley_obs = [o for o in ordered if o.marker_id in config.TROLLEY_MARKERS]
+            shelf_obs = [
+                o
+                for o in ordered
+                if o.marker_id in config.SHELF_MARKERS and o.source == "cctv"
+            ]
             carton_obs = [
                 o
                 for o in ordered
@@ -72,8 +87,12 @@ class Store:
             for o in trolley_obs:
                 tid = config.TROLLEY_MARKERS[o.marker_id]
                 self.trolleys[tid] = tracking.update_trolley(self.trolleys.get(tid), o)
+            if shelf_obs:
+                self._update_rack_positions(shelf_obs)
             if carton_obs:
-                self.cartons, moves = cartons.update(self.cartons, carton_obs, self.trolleys)
+                self.cartons, moves = cartons.update(
+                    self.cartons, carton_obs, self.trolleys, self.racks
+                )
                 for ev in moves:
                     self.events.append(ev)
                     self.conn.execute(
@@ -82,6 +101,20 @@ class Store:
                     )
                 self.conn.commit()
             self._refresh_trolley_contents()
+
+    def _update_rack_positions(self, shelf_obs: list[Observation]) -> None:
+        """Rack position = mean board position of its shelf markers this batch."""
+        by_rack: dict[str, list[tuple[float, float]]] = {}
+        for o in shelf_obs:
+            rack = config.SHELF_MARKERS[o.marker_id][0]
+            by_rack.setdefault(rack, []).append((o.x, o.y))
+        for rack, points in by_rack.items():
+            state = self.racks.get(rack)
+            if state is None:
+                continue
+            x = sum(p[0] for p in points) / len(points)
+            y = sum(p[1] for p in points) / len(points)
+            self.racks[rack] = replace(state, x=x, y=y)
 
     def log_event(self, type_: str, payload: dict) -> None:
         """Append a non-observation event (handover, scale, ...) to the log."""
@@ -97,16 +130,18 @@ class Store:
         for t in self.trolleys.values():
             t.contents = tracking.contents(t, self.cartons)
 
-    def stock_by_zone(self) -> dict[tuple[str, str], int]:
-        """(sku, zone) -> count of non-missing cartons parked in that zone
-        (cartons riding a trolley are not zone stock)."""
+    def stock_by_rack(self) -> dict[tuple[str, str], int]:
+        """(sku, rack id) -> count of non-missing cartons on that rack."""
         counts: dict[tuple[str, str], int] = {}
         for c in self.cartons.values():
-            if c.missing or c.location not in config.ZONES:
+            if c.missing or c.location not in config.RACK_IDS:
                 continue
             key = (c.sku, c.location)
             counts[key] = counts.get(key, 0) + 1
         return counts
+
+    def racks_payload(self) -> list[dict]:
+        return [asdict(r) for r in self.racks.values()]
 
     def new_task_id(self, base: str) -> str:
         self.task_seq += 1

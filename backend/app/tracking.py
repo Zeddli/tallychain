@@ -5,14 +5,13 @@ Trolley ids "T1"-"T3" map from markers 10-12 (config.TROLLEY_MARKERS).
 Status rules:
 - position change > 2 cm since the last sample -> moving, moved_ts = obs.ts
 - no move for IDLE_AFTER_S -> idle
-- not observed for LAST_SEEN_AMBER_S -> last_seen (keeps last x, y, zone)
+- not observed for LAST_SEEN_AMBER_S -> last_seen (keeps last x, y)
 """
 
 from dataclasses import replace
 
 from backend.app import config
 from backend.app.models import CartonState, Observation, TrolleyState
-from backend.app.zones import zone_of
 
 MOVE_THRESHOLD_CM = 2.0
 
@@ -28,7 +27,6 @@ def update_trolley(prev: TrolleyState | None, obs: Observation) -> TrolleyState:
             id=tid,
             x=obs.x,
             y=obs.y,
-            zone=zone_of(obs.x, obs.y),
             status="moving",
             last_seen_ts=obs.ts,
             contents={},
@@ -50,7 +48,6 @@ def update_trolley(prev: TrolleyState | None, obs: Observation) -> TrolleyState:
         prev,
         x=obs.x,
         y=obs.y,
-        zone=zone_of(obs.x, obs.y),
         status=status,
         last_seen_ts=obs.ts,
         moved_ts=moved_ts,
@@ -60,7 +57,7 @@ def update_trolley(prev: TrolleyState | None, obs: Observation) -> TrolleyState:
 def tick_trolley(t: TrolleyState, now: float, moved_ts: float) -> TrolleyState:
     """Periodic 1 Hz tick: age statuses between observations."""
     if now - t.last_seen_ts >= config.LAST_SEEN_AMBER_S:
-        status = "last_seen"  # keeps last x, y, zone
+        status = "last_seen"  # keeps last x, y
     elif now - moved_ts >= config.IDLE_AFTER_S:
         status = "idle"
     elif t.status == "last_seen":

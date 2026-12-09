@@ -18,11 +18,18 @@ class Observation:
 
 
 @dataclass
+class RackState:
+    id: str
+    x: float
+    y: float
+    levels: int
+
+
+@dataclass
 class TrolleyState:
     id: str
     x: float
     y: float
-    zone: str | None
     status: Literal["moving", "idle", "last_seen"]
     last_seen_ts: float
     contents: dict[str, int]
@@ -35,7 +42,8 @@ class TrolleyState:
 class CartonState:
     marker_id: int
     sku: str
-    # a zone name or a trolley id
+    # a trolley id, a rack id (with level), or "FLOOR" (x, y is then the
+    # carton's own board position)
     location: str
     x: float
     y: float
@@ -45,7 +53,7 @@ class CartonState:
     level: int | None = None
     # how many cartons were visible at its location when it was last seen
     count_at_seen: int = 0
-    # confirmation rules (no flapping on zone boundaries)
+    # confirmation rules (no flapping between trolley, rack and floor)
     pending_loc: str | None = None
     pending_since: float | None = None
     # last ts a cctv observation placed this carton on a trolley

@@ -19,11 +19,10 @@ def make_carton(marker_id: int, sku: str, location: str, **kw) -> CartonState:
     )
 
 
-def test_first_observation_creates_t1_moving_in_aisle():
+def test_first_observation_creates_t1_moving():
     t = tracking.update_trolley(None, obs(0.0, 50.0, 30.0))
     assert t.id == "T1"
     assert (t.x, t.y) == (50.0, 30.0)
-    assert t.zone == "AISLE"
     assert t.status == "moving"
     assert t.last_seen_ts == 0.0
 
@@ -42,7 +41,6 @@ def test_no_observations_for_11s_becomes_last_seen_keeping_position():
     t = tracking.tick_trolley(t, 16.0, t.moved_ts)
     assert t.status == "last_seen"
     assert (t.x, t.y) == (51.0, 31.0)
-    assert t.zone == "AISLE"
 
 
 def test_new_observation_after_last_seen_restores_moving():
@@ -88,7 +86,6 @@ def test_contents_counts_non_missing_cartons_by_sku_on_trolley():
         id="T1",
         x=50.0,
         y=30.0,
-        zone="AISLE",
         status="moving",
         last_seen_ts=0.0,
         contents={},
@@ -99,7 +96,7 @@ def test_contents_counts_non_missing_cartons_by_sku_on_trolley():
         102: make_carton(102, "MILO-24", "T1"),
         103: make_carton(103, "MILO-24", "T1"),
         130: make_carton(130, "DETTOL-12", "T1"),
-        131: make_carton(131, "MILO-24", "FORWARD"),  # not on the trolley
+        131: make_carton(131, "MILO-24", "RACK-A"),  # not on the trolley
         132: make_carton(132, "MILO-24", "T1", missing=True),  # already gone
     }
     assert tracking.contents(t, cartons) == {"MILO-24": 3, "DETTOL-12": 1}
