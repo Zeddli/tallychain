@@ -68,7 +68,45 @@ def open_camera(source: str | int):
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    if isinstance(source, str) and source.startswith("http"):
+        return _LatestFrame(cap)
     return cap
+
+
+class _LatestFrame:
+    """Drain a network stream in a thread and keep only the newest frame,
+    so slow detection never lags behind the live camera."""
+
+    def __init__(self, cap):
+        import threading
+        self._cap = cap
+        self._frame = None
+        self._lock = threading.Lock()
+        self._fresh = threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            ok, frame = self._cap.read()
+            if not ok:
+                time.sleep(0.1)
+                continue
+            with self._lock:
+                self._frame = frame
+            self._fresh.set()
+
+    def read(self):
+        if not self._fresh.wait(timeout=5):
+            return False, None
+        self._fresh.clear()
+        with self._lock:
+            return True, self._frame
+
+    def release(self):
+        self._cap.release()
+
+    def __getattr__(self, name):
+        return getattr(self._cap, name)
 
 
 def _floor_detections(
