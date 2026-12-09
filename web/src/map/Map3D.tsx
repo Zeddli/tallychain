@@ -1,19 +1,25 @@
-/* Real 3D warehouse view (replaces the 2D isometric SVG map). 1 unit = 1 cm;
+/* Real 3D warehouse view styled after docs/design/reference-floorplan.png:
+   neutral greyscale models with kraft cardboard cartons, colour reserved
+   for exceptions (orange = stalled/low, red = runout/missing). 1 unit = 1 cm;
    the board (120 x 75) is centred on the origin: scene X = board x - 60,
-   scene Z = board y - 37.5, Y = up. The user can orbit, pan and zoom from
-   any direction (OrbitControls); camera presets "3D" (default angled),
+   scene Z = board y - 37.5, Y = up. Camera presets "3D" (default angled),
    "Top" (straight down) and "Reset" snap back.
 
-   Layers: light floor with a subtle grid -> racks (4 posts, 3 shelf boards,
-   SKU-tinted carton boxes, warn/danger level strips, floating labels) ->
-   task arcs + missing marks on the floor -> trolleys (deck, wheels, handle,
-   stacked cartons, floating status pill, stalled ring, ~300 ms position
-   lerp). Click a trolley or rack to open its drawer. Colour tokens are
-   mirrored as hex constants (three.js cannot read CSS variables). */
+   Layers: light floor with a subtle grid -> racks (dark metal uprights with
+   hole marks, cross bracing, 3 shelf decks with front beams, 5 slots per
+   level divided by panels, kraft cartons with tape + SKU label patches) ->
+   task arcs + missing marks on the floor -> trolleys (rimmed deck, lower
+   shelf, 4 swivel casters, tubular handle, carton stack; wheels spin and a
+   dust trail follows while moving, orange outline box when stalled, greyed
+   out when last seen). Callouts are leader lines to uppercase side tags
+   (e.g. "LOW STOCK · RACK A", "STALLED · T2") instead of text above objects.
+   Repeated parts render through drei <Instances> so the scene stays smooth.
+   Colour tokens are mirrored as hex constants (three.js cannot read CSS
+   variables). */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Grid, Html, Line, OrbitControls } from "@react-three/drei";
+import { Grid, Html, Instance, Instances, Line, OrbitControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 import { fmtSeconds } from "../format";
@@ -32,6 +38,7 @@ const BOARD_H = 75;
 function to3D(x: number, y: number): [number, number, number] {
   return [x - BOARD_W / 2, 0, y - BOARD_H / 2];
 }
+type Vec3 = [number, number, number];
 
 /* ---- colour tokens (web/src/styles/tokens.css as hex) ---- */
 
@@ -41,8 +48,9 @@ const C = {
   border: "#cbd5e1",
   gridCell: "#cbd5e1",
   gridSection: "#94a3b8",
-  rack: "#94a3b8",
-  post: "#64748b",
+  post: "#475569",
+  brace: "#3f4c5e",
+  shelf: "#64748b",
   primary: "#1d4ed8",
   primaryTint: "#eff6ff",
   danger: "#b91c1c",
@@ -51,9 +59,13 @@ const C = {
   idle: "#64748b",
   sunk: "#f1f5f9",
   delay: "#c2410c",
-  deck: "#475569",
-  wheel: "#334155",
-  handle: "#64748b",
+  deck: "#5a6678",
+  rim: "#475569",
+  wheel: "#2e3743",
+  handle: "#6b7686",
+  caster: "#3b4754",
+  kraft: "#c8a273",
+  tape: "#8a6a46",
 };
 
 /* fixed SKU palette (legend renders the same colours) */
@@ -169,39 +181,253 @@ function Floor() {
   );
 }
 
-/* ---- carton box (SKU tinted) ---- */
+/* ---- cardboard carton: kraft body, tape strip over the top and down the
+   front, SKU colour label patch on the front face. Rendered through three
+   <Instances> (bodies / tape / labels) for one draw call per part. ---- */
 
-function CartonBox({
-  position,
-  color,
-  size,
-}: {
-  position: [number, number, number];
-  color: string;
-  size: [number, number, number];
-}) {
+interface CartonSpec {
+  pos: Vec3;
+  size: Vec3;
+  sku: string;
+}
+
+function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: boolean }) {
+  if (items.length === 0) return null;
+  const body = ghost ? "#9ca3af" : C.kraft;
+  const tape = ghost ? "#9ca3af" : C.tape;
   return (
-    <mesh position={position} castShadow>
-      <boxGeometry args={size} />
-      <meshStandardMaterial color={color} roughness={0.9} />
-    </mesh>
+    <>
+      <Instances limit={items.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={body} roughness={0.92} transparent={ghost} opacity={ghost ? 0.45 : 1} />
+        {items.map((b, i) => (
+          <Instance key={i} position={b.pos} scale={b.size} />
+        ))}
+      </Instances>
+      {/* tape: one strip across the top, one running down the front face */}
+      <Instances limit={items.length * 2} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={tape} roughness={0.85} transparent={ghost} opacity={ghost ? 0.45 : 1} />
+        {items.flatMap((b, i) => {
+          const [x, y, z] = b.pos;
+          const [w, h, d] = b.size;
+          const top = y + h / 2;
+          return [
+            <Instance key={`t${i}`} position={[x, top + 0.04, z]} scale={[w * 0.3, 0.35, d + 0.25]} />,
+            <Instance key={`f${i}`} position={[x, top - h * 0.15, z + d / 2 + 0.05]} scale={[w * 0.3, h * 0.3, 0.25]} />,
+          ];
+        })}
+      </Instances>
+      {/* SKU label patch: white base material tinted per instance */}
+      <Instances limit={items.length}>
+        <boxGeometry />
+        <meshStandardMaterial color={ghost ? "#9ca3af" : "#ffffff"} roughness={0.6} transparent={ghost} opacity={ghost ? 0.45 : 1} />
+        {items.map((b, i) => {
+          const [x, y, z] = b.pos;
+          const [w, h, d] = b.size;
+          return (
+            <Instance
+              key={i}
+              color={ghost ? "#ffffff" : skuColor(b.sku)}
+              position={[x, y - h * 0.12, z + d / 2 + 0.05]}
+              scale={[w * 0.62, h * 0.26, 0.25]}
+            />
+          );
+        })}
+      </Instances>
+    </>
   );
 }
 
-/* ---- warehouse rack: 4 posts, 3 shelves, cartons, level strips ---- */
+/* ---- warehouse racking: dark perforated uprights, cross bracing, 3 shelf
+   decks with front stock beams, 5 visible slots per level. One shared set of
+   instanced meshes for every rack on the board. ---- */
 
-const RACK_W = 26;
+const RACK_W = 30;
 const RACK_D = 14;
-const POST_H = 38;
-const SHELF_YS = [6, 20, 34]; // level 1..3, bottom shelf lowest
-const POSTS: [number, number][] = [
-  [-RACK_W / 2, -RACK_D / 2],
-  [RACK_W / 2, -RACK_D / 2],
-  [-RACK_W / 2, RACK_D / 2],
-  [RACK_W / 2, RACK_D / 2],
-];
+const POST_H = 46;
+const SHELF_YS = [6, 21, 36]; // level 1..3, bottom shelf lowest
+const SLOTS = 5;
+const SLOT_W = (RACK_W - 2) / SLOTS; // inner width minus the two end panels
+const CART = { W: 5, H: 8, D: 10 }; // carton in a slot
+const HOLE_YS = [9, 18, 27, 36]; // perforation marks along the uprights
+const ANG_BACK = Math.atan(RACK_W / POST_H); // back-face X brace tilt
+const L_BACK = Math.hypot(RACK_W, POST_H);
+const ANG_SIDE = Math.atan(RACK_D / POST_H); // side-face X brace tilt
+const L_SIDE = Math.hypot(RACK_D, POST_H);
 
-function Rack3D({
+interface PartSpec {
+  p: Vec3;
+  r?: Vec3;
+  s: Vec3;
+}
+
+function RackStruct({
+  racks,
+  cartons,
+  forecastByRack,
+}: {
+  racks: Rack[];
+  cartons: Carton[];
+  forecastByRack: Record<string, number>;
+}) {
+  const specs = useMemo(() => {
+    const posts: PartSpec[] = [];
+    const holes: PartSpec[] = [];
+    const tops: PartSpec[] = [];
+    const braces: PartSpec[] = [];
+    const decks: PartSpec[] = [];
+    const beams: { spec: PartSpec; color: string }[] = [];
+    const dividers: PartSpec[] = [];
+    const bodies: CartonSpec[] = [];
+    for (const rack of racks) {
+      const [px, , pz] = to3D(rack.x, rack.y);
+      const rate = forecastByRack[rack.id] ?? 0;
+      // 4 uprights with perforation marks
+      for (const [ox, oz] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ] as const) {
+        const x = px + ox * (RACK_W / 2 - 0.55);
+        const z = pz + oz * (RACK_D / 2 - 0.55);
+        posts.push({ p: [x, POST_H / 2, z], s: [1.1, POST_H, 1.1] });
+        for (const hy of HOLE_YS) holes.push({ p: [x, hy, z], s: [1.45, 0.9, 1.45] });
+      }
+      // top ties between the uprights
+      for (const oz of [-1, 1]) {
+        tops.push({ p: [px, POST_H - 0.6, pz + oz * (RACK_D / 2 - 0.6)], s: [RACK_W - 1, 1.1, 1.2] });
+      }
+      // cross bracing: X on the back face and on both side faces
+      braces.push(
+        { p: [px, POST_H / 2, pz - RACK_D / 2 + 0.25], r: [0, 0, ANG_BACK], s: [0.7, L_BACK, 0.7] },
+        { p: [px, POST_H / 2, pz - RACK_D / 2 + 0.25], r: [0, 0, -ANG_BACK], s: [0.7, L_BACK, 0.7] },
+        { p: [px - RACK_W / 2 + 0.25, POST_H / 2, pz], r: [ANG_SIDE, 0, 0], s: [0.7, L_SIDE, 0.7] },
+        { p: [px - RACK_W / 2 + 0.25, POST_H / 2, pz], r: [-ANG_SIDE, 0, 0], s: [0.7, L_SIDE, 0.7] },
+        { p: [px + RACK_W / 2 - 0.25, POST_H / 2, pz], r: [ANG_SIDE, 0, 0], s: [0.7, L_SIDE, 0.7] },
+        { p: [px + RACK_W / 2 - 0.25, POST_H / 2, pz], r: [-ANG_SIDE, 0, 0], s: [0.7, L_SIDE, 0.7] },
+      );
+      // group this rack's cartons per level
+      const byLevel = new Map<number, Carton[]>();
+      for (const c of cartons) {
+        if (c.missing || c.location !== rack.id) continue;
+        const lvl = c.level ?? 1;
+        const list = byLevel.get(lvl);
+        if (list) list.push(c);
+        else byLevel.set(lvl, [c]);
+      }
+      for (let lvl = 1; lvl <= 3; lvl++) {
+        const y = SHELF_YS[lvl - 1];
+        decks.push({ p: [px, y, pz], s: [RACK_W, 1.2, RACK_D] });
+        const list = (byLevel.get(lvl) ?? [])
+          .sort((a, b) => a.marker_id - b.marker_id)
+          .slice(0, SLOTS);
+        // front beam carries the stock level colour (grey unless warn/danger)
+        beams.push({
+          spec: { p: [px, y - 1.5, pz + RACK_D / 2 + 0.2], s: [RACK_W, 1.8, 0.8] },
+          color: stripColor(list.length, rate),
+        });
+        // thin dividers mark the slots; empty slots stay visibly empty
+        for (let i = 1; i < SLOTS; i++) {
+          dividers.push({
+            p: [px - RACK_W / 2 + 1 + SLOT_W * i, y + 4.6, pz],
+            s: [0.5, 8, RACK_D - 2.4],
+          });
+        }
+        list.forEach((c, i) => {
+          const x = px - RACK_W / 2 + 1 + SLOT_W * (i + 0.5);
+          bodies.push({ pos: [x, y + 4.6, pz], size: [CART.W, CART.H, CART.D], sku: c.sku });
+        });
+      }
+    }
+    return { posts, holes, tops, braces, decks, beams, dividers, bodies };
+  }, [racks, cartons, forecastByRack]);
+
+  return (
+    <>
+      <Instances limit={specs.posts.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={C.post} roughness={0.6} />
+        {specs.posts.map((s, i) => (
+          <Instance key={i} position={s.p} scale={s.s} />
+        ))}
+      </Instances>
+      {/* darker bands crossing the uprights read as perforation holes */}
+      <Instances limit={specs.holes.length}>
+        <boxGeometry />
+        <meshStandardMaterial color={C.brace} roughness={0.7} />
+        {specs.holes.map((s, i) => (
+          <Instance key={i} position={s.p} scale={s.s} />
+        ))}
+      </Instances>
+      <Instances limit={specs.tops.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={C.post} roughness={0.6} />
+        {specs.tops.map((s, i) => (
+          <Instance key={i} position={s.p} scale={s.s} />
+        ))}
+      </Instances>
+      <Instances limit={specs.braces.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={C.brace} roughness={0.65} />
+        {specs.braces.map((s, i) => (
+          <Instance key={i} position={s.p} rotation={s.r ?? [0, 0, 0]} scale={s.s} />
+        ))}
+      </Instances>
+      <Instances limit={specs.decks.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color={C.shelf} roughness={0.7} />
+        {specs.decks.map((s, i) => (
+          <Instance key={i} position={s.p} scale={s.s} />
+        ))}
+      </Instances>
+      <Instances limit={specs.dividers.length}>
+        <boxGeometry />
+        <meshStandardMaterial color={C.shelf} roughness={0.7} />
+        {specs.dividers.map((s, i) => (
+          <Instance key={i} position={s.p} scale={s.s} />
+        ))}
+      </Instances>
+      {/* stock beams: white base tinted per instance so warn/danger pop */}
+      <Instances limit={specs.beams.length} castShadow>
+        <boxGeometry />
+        <meshStandardMaterial color="#ffffff" roughness={0.7} />
+        {specs.beams.map((b, i) => (
+          <Instance key={i} position={b.spec.p} scale={b.spec.s} color={b.color} />
+        ))}
+      </Instances>
+      <CartonSet items={specs.bodies} />
+    </>
+  );
+}
+
+/* invisible click volume + floor highlights + leader-line callout per rack */
+
+type CalloutTone = "info" | "warn" | "danger";
+const CALLOUT_COLOR: Record<CalloutTone, string> = {
+  info: C.idle,
+  warn: C.delay,
+  danger: C.danger,
+};
+
+function Callout({ anchor, side, text, tone }: { anchor: Vec3; side: Vec3; text: string; tone: CalloutTone }) {
+  const col = CALLOUT_COLOR[tone];
+  return (
+    <>
+      <mesh position={anchor}>
+        <sphereGeometry args={[0.6, 8, 8]} />
+        <meshBasicMaterial color={col} />
+      </mesh>
+      <Line points={[anchor, side]} color={col} lineWidth={1.5} />
+      <Html position={side} center>
+        <div className={`map3d-callout ${tone}`}>{text}</div>
+      </Html>
+    </>
+  );
+}
+
+function RackHit({
   rack,
   cartons,
   rate,
@@ -218,87 +444,147 @@ function Rack3D({
 }) {
   const { over, out } = usePointerCursor();
   const [px, , pz] = to3D(rack.x, rack.y);
-  const byLevel = useMemo(() => {
-    const m = new Map<number, Carton[]>();
-    for (const c of cartons) {
-      if (c.missing || c.location !== rack.id) continue;
-      const lvl = c.level ?? 1;
-      const list = m.get(lvl);
-      if (list) list.push(c);
-      else m.set(lvl, [c]);
-    }
-    return m;
-  }, [cartons, rack.id]);
-  const total = [1, 2, 3].reduce((acc, lvl) => acc + (byLevel.get(lvl)?.length ?? 0), 0);
+  const total = useMemo(
+    () => cartons.filter((c) => !c.missing && c.location === rack.id).length,
+    [cartons, rack.id]
+  );
+  const minutes = rate > 0 && total > 0 ? total / rate : Infinity;
+  const tone: CalloutTone = runout ? "danger" : minutes < COVER_MIN ? "warn" : "info";
+  const name = rack.id.replace("RACK-", "Rack ");
+  const text =
+    tone === "danger"
+      ? `RUNOUT · ${name} · ${total}`
+      : tone === "warn"
+        ? `LOW STOCK · ${name} · ${total}`
+        : `${name} · ${total}`;
+  const dir = px >= 0 ? 1 : -1;
+  const anchor: Vec3 = [px, POST_H + 7, pz];
+  const side: Vec3 = [px + dir * 32, POST_H + 7, pz];
 
   return (
-    <group
-      position={[px, 0, pz]}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelectRack(rack.id);
-      }}
-      onPointerOver={over}
-      onPointerOut={out}
-    >
+    <>
       {/* transparent hit volume so clicks never fall between the meshes */}
-      <mesh position={[0, POST_H / 2, 0]}>
+      <mesh
+        position={[px, POST_H / 2, pz]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectRack(rack.id);
+        }}
+        onPointerOver={over}
+        onPointerOut={out}
+      >
         <boxGeometry args={[RACK_W + 2, POST_H, RACK_D + 2]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {POSTS.map(([x, z], i) => (
-        <mesh key={i} position={[x, POST_H / 2, z]} castShadow>
-          <boxGeometry args={[1.2, POST_H, 1.2]} />
-          <meshStandardMaterial color={C.post} />
-        </mesh>
-      ))}
-      {[1, 2, 3].map((lvl) => {
-        const y = SHELF_YS[lvl - 1];
-        const list = byLevel.get(lvl) ?? [];
-        return (
-          <group key={lvl}>
-            <mesh position={[0, y, 0]} castShadow receiveShadow>
-              <boxGeometry args={[RACK_W, 1.2, RACK_D]} />
-              <meshStandardMaterial color={C.rack} />
-            </mesh>
-            {/* warn/danger level bar as a thin strip on the shelf's front edge */}
-            <mesh position={[0, y + 1, RACK_D / 2 + 0.3]}>
-              <boxGeometry args={[RACK_W, 1.4, 0.8]} />
-              <meshStandardMaterial color={stripColor(list.length, rate)} />
-            </mesh>
-            {list.map((c, i) => (
-              <CartonBox
-                key={c.marker_id}
-                position={[(i - (list.length - 1) / 2) * 11.5, y + 4.7, 0]}
-                color={skuColor(c.sku)}
-                size={[10, 7, 9]}
-              />
-            ))}
-          </group>
-        );
-      })}
       {highlighted && (
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.04, 0]}>
-          <circleGeometry args={[17, 40]} />
+        <mesh rotation-x={-Math.PI / 2} position={[px, 0.04, pz]}>
+          <circleGeometry args={[19, 40]} />
           <meshBasicMaterial color={C.primaryTint} transparent opacity={0.9} />
         </mesh>
       )}
       {runout && (
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.05, 0]}>
-          <ringGeometry args={[17.4, 18.2, 48]} />
+        <mesh rotation-x={-Math.PI / 2} position={[px, 0.05, pz]}>
+          <ringGeometry args={[19.4, 20.2, 48]} />
           <meshBasicMaterial color={C.danger} />
         </mesh>
       )}
-      <Html position={[0, POST_H + 5, 0]} center>
-        <div className="map3d-label">
-          {rack.id.replace("RACK-", "Rack ")} · {total}
-        </div>
-      </Html>
-    </group>
+      <Callout anchor={anchor} side={side} text={text} tone={tone} />
+    </>
   );
 }
 
-/* ---- platform trolley: deck, 4 wheels, push handle, carton stack ---- */
+/* ---- platform trolley: rimmed deck, lower shelf, 4 swivel casters,
+   tubular push handle, carton stack. Wheels spin and dust puffs trail
+   behind while moving; stalled draws an orange outline box on the floor;
+   last seen renders greyed and semi-transparent. ---- */
+
+const T_DECK_Y = 5.6; // deck plate centre
+const T_DECK_TOP = 6.0;
+const T_WHEEL_R = 1.05;
+const T_CART = { W: 7, H: 6, D: 5.6 };
+const DUST_N = 10;
+const DUST_LIFE = 1.3;
+
+function M({ c, ghost, rough = 0.7 }: { c: string; ghost?: boolean; rough?: number }) {
+  return (
+    <meshStandardMaterial
+      color={ghost ? "#9ca3af" : c}
+      roughness={rough}
+      transparent={ghost}
+      opacity={ghost ? 0.45 : 1}
+    />
+  );
+}
+
+/* small dust puffs spawned behind a moving trolley (instanced, world space) */
+function DustTrail({
+  target,
+  active,
+}: {
+  target: React.RefObject<THREE.Group | null>;
+  active: boolean;
+}) {
+  const im = useMemo(() => {
+    const geo = new THREE.CircleGeometry(1.7, 10);
+    const mat = new THREE.MeshBasicMaterial({
+      color: "#cbd5e1",
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    const m = new THREE.InstancedMesh(geo, mat, DUST_N);
+    m.frustumCulled = false;
+    return m;
+  }, []);
+  useEffect(() => () => {
+    im.geometry.dispose();
+    (im.material as THREE.Material).dispose();
+  }, [im]);
+  const st = useRef({
+    idx: 0,
+    acc: 0,
+    last: new THREE.Vector3(),
+    parts: Array.from({ length: DUST_N }, () => ({ p: new THREE.Vector3(), age: 999 })),
+  });
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  useFrame((_, delta) => {
+    const s = st.current;
+    const g = target.current;
+    const dt = Math.min(delta, 0.1);
+    if (g) {
+      const d = g.position.distanceTo(s.last);
+      const speed = dt > 0 ? d / dt : 0;
+      if (active && speed > 2) {
+        s.acc += d;
+        if (s.acc > 2.5) {
+          s.acc = 0;
+          const pt = s.parts[s.idx % DUST_N];
+          s.idx++;
+          pt.p.set(g.position.x + (Math.random() - 0.5) * 3, 0.35, g.position.z + (Math.random() - 0.5) * 3);
+          pt.age = 0;
+        }
+      }
+      s.last.copy(g.position);
+    }
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    for (let i = 0; i < DUST_N; i++) {
+      const pt = s.parts[i];
+      pt.age += dt;
+      if (pt.age > DUST_LIFE) {
+        dummy.position.set(0, -5, 0);
+        dummy.scale.setScalar(0.0001);
+      } else {
+        const k = pt.age / DUST_LIFE;
+        dummy.position.set(pt.p.x, pt.p.y + k * 1.5, pt.p.z);
+        dummy.scale.setScalar(1.7 * (1 - k) + 0.5);
+      }
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+    }
+    im.instanceMatrix.needsUpdate = true;
+  });
+  return <primitive object={im} />;
+}
 
 function Trolley3D({
   trolley,
@@ -324,129 +610,187 @@ function Trolley3D({
   const { over, out } = usePointerCursor();
   const group = useRef<THREE.Group>(null);
   const target = useRef(new THREE.Vector3());
+  const prevPos = useRef(new THREE.Vector3());
+  const wheels = useRef<THREE.Mesh[]>([]);
   const [tx, , tz] = to3D(trolley.x, trolley.y);
   useEffect(() => {
     target.current.set(tx, 0, tz);
     // snap on mount, lerp afterwards
     group.current?.position.set(tx, 0, tz);
+    prevPos.current.set(tx, 0, tz);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     target.current.set(tx, 0, tz);
   }, [tx, tz]);
+  const ghost = treatAsLastSeen;
   useFrame((_, delta) => {
     const g = group.current;
     if (!g) return;
     if (reduced) {
       g.position.copy(target.current);
-      return;
+    } else {
+      g.position.lerp(target.current, Math.min(1, delta / 0.3));
     }
-    g.position.lerp(target.current, Math.min(1, delta / 0.3));
+    // spin the wheels by the distance actually travelled (rolling, not sliding)
+    const dz = g.position.z - prevPos.current.z;
+    prevPos.current.copy(g.position);
+    if (!reduced && !ghost && Math.abs(dz) > 0.001) {
+      const spin = dz / T_WHEEL_R;
+      for (const w of wheels.current) if (w) w.rotation.y += spin;
+    }
   });
 
   const onTrolley = cartons.filter((c) => !c.missing && c.location === trolley.id);
+  const boxes: CartonSpec[] = onTrolley.map((c, i) => {
+    const col = i % 2 === 0 ? -3.7 : 3.7;
+    const row = Math.floor(i / 2) % 2 === 0 ? -2.8 : 2.8;
+    const layer = Math.floor(i / 4);
+    return { pos: [col, T_DECK_TOP + T_CART.H / 2 + layer * (T_CART.H + 0.2), row], size: [T_CART.W, T_CART.H, T_CART.D], sku: c.sku };
+  });
   const nowSec = nowMs / 1000;
-  const status = treatAsLastSeen ? "last_seen" : trolley.status;
+  const status = ghost ? "last_seen" : trolley.status;
   const idleSec = Math.max(0, nowSec - trolley.moved_ts);
   const unseenSec = Math.max(0, nowSec - trolley.last_seen_ts);
-  const chipClass =
-    status === "moving" ? "chip chip-moving" : status === "idle" ? "chip chip-idle" : "chip chip-last_seen";
   let pill =
     status === "idle"
       ? `Idle ${fmtSeconds(idleSec)}`
       : status === "last_seen"
         ? `Last seen ${fmtSeconds(unseenSec)} ago`
         : "Moving";
-  let pillStyle: Record<string, string> | undefined;
+  let tone: CalloutTone = "info";
   if (stalledFor !== null) {
     pill = `Stalled ${fmtSeconds(stalledFor)}`;
-    pillStyle = { background: "#fff7ed", color: C.delay };
+    tone = "warn";
   }
+  const dir = tx >= 0 ? 1 : -1;
+  const anchor: Vec3 = [tx, 20, tz];
+  const side: Vec3 = [tx + dir * 26, 20, tz];
+  const stalledPts: Vec3[] = [
+    [-11, -9],
+    [11, -9],
+    [11, 9],
+    [-11, 9],
+    [-11, -9],
+  ].map(([x, z]) => [x, 0.09, z] as Vec3);
 
   return (
-    <group
-      ref={group}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelectTrolley(trolley.id);
-      }}
-      onPointerOver={over}
-      onPointerOut={out}
-    >
-      <mesh position={[0, 7, 0]}>
-        <boxGeometry args={[18, 14, 14]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
-      {highlighted && (
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.04, 0]}>
-          <circleGeometry args={[12, 40]} />
-          <meshBasicMaterial color={C.primaryTint} transparent opacity={0.9} />
+    <>
+      <group
+        ref={group}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectTrolley(trolley.id);
+        }}
+        onPointerOver={over}
+        onPointerOut={out}
+      >
+        <mesh position={[0, 8, 0]}>
+          <boxGeometry args={[18, 16, 14]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
-      )}
-      {selected && (
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.05, 0]}>
-          <ringGeometry args={[11.6, 12.4, 40]} />
-          <meshBasicMaterial color={C.primary} />
+        {highlighted && (
+          <mesh rotation-x={-Math.PI / 2} position={[0, 0.04, 0]}>
+            <circleGeometry args={[12, 40]} />
+            <meshBasicMaterial color={C.primaryTint} transparent opacity={0.9} />
+          </mesh>
+        )}
+        {selected && (
+          <mesh rotation-x={-Math.PI / 2} position={[0, 0.05, 0]}>
+            <ringGeometry args={[11.6, 12.4, 40]} />
+            <meshBasicMaterial color={C.primary} />
+          </mesh>
+        )}
+        {stalledFor !== null && (
+          /* orange outline box on the floor, like the reference callout */
+          <Line points={stalledPts} color={C.delay} lineWidth={2} dashed dashSize={2.2} gapSize={1.4} />
+        )}
+        {/* deck plate with rim */}
+        <mesh position={[0, T_DECK_Y, 0]} castShadow>
+          <boxGeometry args={[16, 0.8, 12]} />
+          <M c={C.deck} ghost={ghost} />
         </mesh>
-      )}
-      {stalledFor !== null && (
-        /* orange ring on the floor under a stalled trolley */
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.06, 0]}>
-          <ringGeometry args={[10.4, 11.4, 40]} />
-          <meshBasicMaterial color={C.delay} />
+        <mesh position={[0, 6.45, 5.6]} castShadow>
+          <boxGeometry args={[16.6, 1.3, 0.8]} />
+          <M c={C.rim} ghost={ghost} />
         </mesh>
-      )}
-      {/* deck */}
-      <mesh position={[0, 3.8, 0]} castShadow>
-        <boxGeometry args={[16, 1.2, 12]} />
-        <meshStandardMaterial color={C.deck} />
-      </mesh>
-      {/* 4 wheels */}
-      {[
-        [-6, -4],
-        [6, -4],
-        [-6, 4],
-        [6, 4],
-      ].map(([x, z], i) => (
-        <mesh key={i} position={[x, 1.6, z]} rotation-z={Math.PI / 2} castShadow>
-          <cylinderGeometry args={[1.6, 1.6, 1.2, 16]} />
-          <meshStandardMaterial color={C.wheel} />
+        <mesh position={[0, 6.45, -5.6]} castShadow>
+          <boxGeometry args={[16.6, 1.3, 0.8]} />
+          <M c={C.rim} ghost={ghost} />
         </mesh>
-      ))}
-      {/* push handle at the back */}
-      {[-7, 7].map((x) => (
-        <mesh key={x} position={[x, 8.9, -5.6]}>
-          <cylinderGeometry args={[0.4, 0.4, 9, 8]} />
-          <meshStandardMaterial color={C.handle} />
+        <mesh position={[7.9, 6.45, 0]} castShadow>
+          <boxGeometry args={[0.8, 1.3, 10.4]} />
+          <M c={C.rim} ghost={ghost} />
         </mesh>
-      ))}
-      <mesh position={[0, 13.5, -5.6]} castShadow>
-        <boxGeometry args={[14.8, 0.8, 0.8]} />
-        <meshStandardMaterial color={C.handle} />
-      </mesh>
-      {/* one box per carton on the trolley, stacked on the deck */}
-      {onTrolley.map((c, i) => {
-        const col = i % 2 === 0 ? -3.9 : 3.9;
-        const row = Math.floor(i / 2) % 2 === 0 ? -2.8 : 2.8;
-        const layer = Math.floor(i / 4);
-        return (
-          <CartonBox
-            key={c.marker_id}
-            position={[col, 7.9 + layer * 7, row]}
-            color={skuColor(c.sku)}
-            size={[7, 6.5, 5.4]}
-          />
-        );
-      })}
-      <Html position={[0, 19, 0]} center>
-        <div className="map3d-tag">
-          <strong>{trolley.id}</strong>
-          <span className={chipClass} style={pillStyle}>
-            {pill}
-          </span>
-        </div>
-      </Html>
-    </group>
+        <mesh position={[-7.9, 6.45, 0]} castShadow>
+          <boxGeometry args={[0.8, 1.3, 10.4]} />
+          <M c={C.rim} ghost={ghost} />
+        </mesh>
+        {/* lower shelf + corner stems */}
+        <mesh position={[0, 2.5, 0]} castShadow>
+          <boxGeometry args={[13, 0.6, 9.5]} />
+          <M c={C.deck} ghost={ghost} />
+        </mesh>
+        {[
+          [-7, -5],
+          [7, -5],
+          [-7, 5],
+          [7, 5],
+        ].map(([x, z], i) => (
+          <mesh key={i} position={[x, 3.9, z]}>
+            <boxGeometry args={[0.8, 2.6, 0.8]} />
+            <M c={C.rim} ghost={ghost} />
+          </mesh>
+        ))}
+        {/* 4 swivel casters: stem, plate, bracket, spinning wheel */}
+        {[
+          [-6.3, -4.3],
+          [6.3, -4.3],
+          [-6.3, 4.3],
+          [6.3, 4.3],
+        ].map(([x, z], i) => (
+          <group key={i}>
+            <mesh position={[x, 3.7, z]}>
+              <boxGeometry args={[0.8, 3, 0.8]} />
+              <M c={C.rim} ghost={ghost} />
+            </mesh>
+            <mesh position={[x, 2.0, z]}>
+              <boxGeometry args={[1.7, 0.35, 1.7]} />
+              <M c={C.caster} ghost={ghost} />
+            </mesh>
+            <mesh position={[x, 1.6, z]}>
+              <boxGeometry args={[1.3, 0.6, 1.3]} />
+              <M c={C.caster} ghost={ghost} />
+            </mesh>
+            <group position={[x, T_WHEEL_R, z + 0.35]} rotation-z={Math.PI / 2}>
+              <mesh
+                ref={(m) => {
+                  if (m) wheels.current[i] = m;
+                }}
+                castShadow
+              >
+                <cylinderGeometry args={[T_WHEEL_R, T_WHEEL_R, 0.8, 14]} />
+                <M c={C.wheel} ghost={ghost} rough={0.85} />
+              </mesh>
+            </group>
+          </group>
+        ))}
+        {/* tubular push handle at the back */}
+        {[-7.4, 7.4].map((x) => (
+          <mesh key={x} position={[x, 9.55, -6.9]} castShadow>
+            <cylinderGeometry args={[0.45, 0.45, 7.5, 10]} />
+            <M c={C.handle} ghost={ghost} rough={0.45} />
+          </mesh>
+        ))}
+        <mesh position={[0, 13.3, -6.9]} rotation-z={Math.PI / 2} castShadow>
+          <cylinderGeometry args={[0.45, 0.45, 15.7, 10]} />
+          <M c={C.handle} ghost={ghost} rough={0.45} />
+        </mesh>
+        <CartonSet items={boxes} ghost={ghost} />
+      </group>
+      <DustTrail target={group} active={!reduced && !ghost && status === "moving"} />
+      <Callout anchor={anchor} side={side} text={`${trolley.id} · ${pill}`} tone={tone} />
+    </>
   );
 }
 
@@ -546,7 +890,7 @@ export default function Map3D({
     return m;
   }, [racks]);
 
-  // delay alerts: stalled trolley ring + "Stalled Ns" pill
+  // delay alerts: stalled trolley outline + callout
   const stalled = useMemo(() => {
     const out = new Map<string, number>();
     for (const a of alerts) {
@@ -610,8 +954,9 @@ export default function Map3D({
         />
         <Rig view={view} reduced={reduced} />
         <Floor />
+        <RackStruct racks={racks} cartons={cartons} forecastByRack={forecastByRack} />
         {racks.map((r) => (
-          <Rack3D
+          <RackHit
             key={r.id}
             rack={r}
             cartons={cartons}

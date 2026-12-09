@@ -582,34 +582,31 @@ body,
   border-color: var(--primary);
 }
 /* floating 3D labels never catch the pointer (orbit/pan must work through them) */
-.map3d-label,
-.map3d-tag,
+.map3d-callout,
 .map3d-task-label,
 .map3d-missing-label {
   pointer-events: none;
   white-space: nowrap;
 }
-.map3d-label {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  padding: 2px 10px;
+/* leader-line side tag (reference-floorplan style): plain uppercase text,
+   colour only for exceptions */
+.map3d-callout {
   font-size: var(--t-small-size);
-  font-weight: 600;
-  color: var(--ink);
-}
-.map3d-tag {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--t-small-size);
-}
-.map3d-tag strong {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  padding: 2px 8px;
   font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 1px 3px rgba(248, 250, 252, 0.95),
+    0 0 6px rgba(248, 250, 252, 0.8);
+}
+.map3d-callout.info {
+  color: var(--ink-muted);
+}
+.map3d-callout.warn {
+  color: var(--delay);
+}
+.map3d-callout.danger {
+  color: var(--danger);
 }
 .map3d-task-label,
 .map3d-missing-label {
