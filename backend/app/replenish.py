@@ -34,7 +34,8 @@ def build_plan(store: Store) -> dict:
     steps: list[str] = []
     shortages: list[dict] = []
     # only rack/SKU combinations that are actually stocked on that rack
-    for rack_id in store.racks:
+    # only the pick face is replenished; other racks are reserve (donors)
+    for rack_id in [r for r in store.racks if r == config.RACK_A]:
         for sku in sorted(store.stocked_skus.get(rack_id, set())):
             floor = config.reserve_floor_of(sku)
             count = planned.get((sku, rack_id), 0)

@@ -142,8 +142,8 @@ def detect_shortage(store: Store, now: float) -> list[dict]:
     stock_by = store.stock_by_rack()
     alerts: list[Alert] = []
     for rack_id, skus in sorted(store.stocked_skus.items()):
-        if rack_id not in store.racks:
-            continue
+        if rack_id not in store.racks or rack_id != config.RACK_A:
+            continue  # shortage = pick face below floor; reserve racks donate
         for sku in sorted(skus):
             floor = config.reserve_floor_of(sku)
             count = stock_by.get((sku, rack_id), 0)
