@@ -29,7 +29,8 @@ from vision import board, rack_view, scale
 POST_INTERVAL_S = 0.1  # <= 10 Hz
 HOMOGRAPHY_EVERY_N_FRAMES = 30
 SCALE_PERSIST_MIN_CHANGE = 0.02  # persist px_per_cm after >2% change
-FRAME_POST_INTERVAL_S = 0.5  # latest JPEG -> /calibration/frame (the /setup page)
+FRAME_POST_INTERVAL_S = 0.1  # ~10 fps: latest JPEG -> backend relay (/camera/stream)
+FRAME_MAX_WIDTH = 960  # downscale before posting (the relay serves browsers)
 
 
 def tuned_params() -> cv2.aruco.DetectorParameters:
@@ -282,14 +283,20 @@ def _persist_scale(
 
 
 def _post_frame(client, api: str, frame, cam: str, dry_run: bool) -> None:
-    """Send the latest JPEG to the backend (kept in memory for /setup)."""
+    """Send the latest JPEG to the backend (~10 fps, q70, width <= 960).
+
+    The backend relays it to any number of browsers via /camera/stream and
+    keeps it in memory for /setup."""
     if client is None or dry_run:
         return
     now = time.monotonic()
     if now - _post_frame.last < FRAME_POST_INTERVAL_S:
         return
     _post_frame.last = now
-    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+    if frame.shape[1] > FRAME_MAX_WIDTH:
+        k = FRAME_MAX_WIDTH / frame.shape[1]
+        frame = cv2.resize(frame, (FRAME_MAX_WIDTH, int(frame.shape[0] * k)))
+    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
     if not ok:
         return
     try:

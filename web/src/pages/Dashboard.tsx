@@ -8,6 +8,7 @@ import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "luci
 const Map3D = lazy(() => import("../map/Map3D"));
 import { apiGet, apiPost } from "../api";
 import AlertList from "../panels/AlertList";
+import LiveCamera from "../panels/LiveCamera";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
 import StrategyPanel from "../panels/StrategyPanel";
@@ -244,25 +245,28 @@ export default function Dashboard() {
 
       <div className="main">
         <div className="map-wrap">
-          <Suspense fallback={<div className="map-loading">Loading 3D map…</div>}>
-            <Map3D
-              trolleys={trolleys}
-              cartons={cartons}
-              alerts={alerts}
-              tasks={tasks}
-              racks={racks}
-              paused={paused}
-              nowMs={nowMs}
-              forecastByRack={forecastByRack}
-              floor={floor}
-              selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
-              highlightIds={highlightIds}
-              extraRoute={searchRoute}
-              onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
-              onSelectRack={(name) => setDrawer({ kind: "rack", name })}
-              onRegenerateFloor={regenerateFloor}
-            />
-          </Suspense>
+          <LiveCamera />
+          <div className="map-area">
+            <Suspense fallback={<div className="map-loading">Loading 3D map…</div>}>
+              <Map3D
+                trolleys={trolleys}
+                cartons={cartons}
+                alerts={alerts}
+                tasks={tasks}
+                racks={racks}
+                paused={paused}
+                nowMs={nowMs}
+                forecastByRack={forecastByRack}
+                floor={floor}
+                selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
+                highlightIds={highlightIds}
+                extraRoute={searchRoute}
+                onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
+                onSelectRack={(name) => setDrawer({ kind: "rack", name })}
+                onRegenerateFloor={regenerateFloor}
+              />
+            </Suspense>
+          </div>
         </div>
 
         <aside className="right-col" aria-label="Needs you now">

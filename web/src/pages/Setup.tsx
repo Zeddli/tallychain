@@ -187,25 +187,26 @@ function SnapshotStage({
   onUp?: () => void;
   children?: React.ReactNode;
 }) {
-  // prefer the camera's own MJPEG stream: real, smooth video
-  const [live, setLive] = useState<string | null>(null);
-  useEffect(() => {
-    apiGet<{ url: string | null }>(`/calibration/source?cam=${cam}`)
-      .then((r) => setLive(r.url))
-      .catch(() => setLive(null));
-  }, [cam, imgOk === false]);
+  // live view: the backend's MJPEG relay of the camera stream (the camera
+  // itself allows a single client, held by the vision worker). On error,
+  // fall back to 1 s snapshot polling.
+  const [useStream, setUseStream] = useState(true);
   return (
     <>
       {imgOk === false && (
         <div className="banner-warn">
           No snapshot yet. Start the camera worker with
-          <code> python -m vision.worker --source http://&lt;phone-ip&gt;:8080/video</code>
+          <code> python -m vision.worker --source http://&lt;ip&gt;:81/stream</code>
           , then refresh.
         </div>
       )}
       <div className="setup-stage" ref={stageRef} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp}>
         <img
-          src={live ?? `${API_BASE}/calibration/snapshot?cam=${cam}&t=${snapTs}`}
+          src={
+            useStream
+              ? `${API_BASE}/camera/stream?cam=${cam}`
+              : `${API_BASE}/calibration/snapshot?cam=${cam}&t=${snapTs}`
+          }
           draggable={false}
           alt={`${cam} camera snapshot`}
           onLoad={(e) => {
@@ -214,7 +215,7 @@ function SnapshotStage({
             setImgOk(true);
           }}
           onError={() => {
-            if (live) setLive(null); // stream dropped: fall back to snapshots
+            if (useStream) setUseStream(false); // relay dropped: fall back to snapshots
             else setImgOk(false);
           }}
         />

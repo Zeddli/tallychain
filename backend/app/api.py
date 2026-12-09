@@ -24,6 +24,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.responses import StreamingResponse
 
 from backend.app import calibration, explain, search
 from backend.app import config
@@ -481,6 +482,43 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             for rack in store.racks.values():
                 await manager.broadcast({"type": "rack", "data": asdict(rack)})
         return {"floor": dict(store.floor), "racks": store.racks_payload()}
+
+    # ---- live camera relay: any number of browsers watch one camera ----
+
+    @app.get("/camera/stream")
+    async def camera_stream(request: Request, cam: str = "overhead"):
+        """MJPEG relay of the latest frame from the vision worker.
+
+        Each client gets its own async generator pulling the newest frame
+        (~10 fps from the worker); the single-client camera stream itself is
+        held by the worker only. Stops cleanly on disconnect; with no frame
+        yet it stays open and sends nothing (the browser keeps waiting)."""
+        if cam not in ("overhead", "rack"):
+            raise HTTPException(status_code=422, detail="cam must be overhead or rack")
+        boundary = "tallyframe"
+
+        async def gen():
+            last: bytes | None = None
+            while True:
+                if await request.is_disconnected():
+                    return
+                frame = request.app.state.frames.get(cam)
+                if frame is not None and frame is not last:
+                    last = frame
+                    yield (
+                        b"--" + boundary.encode()
+                        + b"\r\nContent-Type: image/jpeg\r\n\r\n"
+                        + frame
+                        + b"\r\n"
+                    )
+                    await asyncio.sleep(0.1)  # ~10 fps per client
+                else:
+                    await asyncio.sleep(0.05)
+
+        return StreamingResponse(
+            gen(),
+            media_type=f"multipart/x-mixed-replace; boundary={boundary}",
+        )
 
     # ---- table calibration (/setup page; the camera frames stay on the laptop) ----
 
