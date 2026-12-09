@@ -24,6 +24,7 @@ interface Trolley {
 
 type Phase =
   | { kind: "scan" }
+  | { kind: "live" }
   | { kind: "identify"; found: Identified[] }
   | { kind: "assigned"; carton: number; to: string };
 
@@ -84,9 +85,19 @@ export default function Scan() {
     return s !== "" && /^\d+$/.test(s) ? Number(s) : null;
   }
 
-  function scanAgain() {
+  // live in-page camera when the browser allows it (https), else the
+  // camera app via the file input
+  function startScan() {
     setError(null);
-    inputRef.current?.click();
+    if (window.isSecureContext && navigator.mediaDevices?.getUserMedia) {
+      setPhase({ kind: "live" });
+    } else {
+      inputRef.current?.click();
+    }
+  }
+
+  function scanAgain() {
+    startScan();
   }
 
   function scanNext() {
@@ -137,11 +148,22 @@ export default function Scan() {
             type="button"
             className="btn btn-primary phone-primary"
             disabled={busy}
-            onClick={() => inputRef.current?.click()}
+            onClick={startScan}
           >
             {busy ? "Working…" : "Scan sticker"}
           </button>
         </div>
+      )}
+
+      {phase.kind === "live" && (
+        <LiveScanner
+          onFound={(found) => setPhase({ kind: "identify", found })}
+          onCancel={() => setPhase({ kind: "scan" })}
+          onFail={() => {
+            setPhase({ kind: "scan" });
+            inputRef.current?.click();
+          }}
+        />
       )}
 
       {phase.kind === "identify" && phase.found.length === 0 && (
@@ -214,6 +236,98 @@ export default function Scan() {
           {error}
         </div>
       )}
+    </div>
+  );
+}
+
+
+/* Live camera: shows the back camera in the page and sends a frame to
+   /scan/identify about twice a second until a sticker is read. */
+function LiveScanner({
+  onFound,
+  onCancel,
+  onFail,
+}: {
+  onFound: (found: Identified[]) => void;
+  onCancel: () => void;
+  onFail: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [hint, setHint] = useState("Point the camera at the sticker");
+
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    let stopped = false;
+    let timer: number | undefined;
+    const canvas = document.createElement("canvas");
+
+    async function tick() {
+      if (stopped) return;
+      const v = videoRef.current;
+      if (v && v.videoWidth > 0) {
+        const scale = Math.min(1, 1280 / v.videoWidth);
+        canvas.width = Math.round(v.videoWidth * scale);
+        canvas.height = Math.round(v.videoHeight * scale);
+        canvas.getContext("2d")?.drawImage(v, 0, 0, canvas.width, canvas.height);
+        const blob: Blob | null = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+        if (blob && !stopped) {
+          try {
+            const body = new FormData();
+            body.append("image", blob, "frame.jpg");
+            const res = await fetch(`${API_BASE}/scan/identify`, { method: "POST", body });
+            if (res.ok) {
+              const data = (await res.json()) as { cartons: Identified[] };
+              if (data.cartons.length > 0 && !stopped) {
+                stopped = true;
+                onFound(data.cartons);
+                return;
+              }
+            }
+          } catch {
+            setHint("Reconnecting to the warehouse laptop…");
+          }
+        }
+      }
+      if (!stopped) timer = window.setTimeout(tick, 450);
+    }
+
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then((s) => {
+        if (stopped) {
+          s.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream = s;
+        const v = videoRef.current;
+        if (v) {
+          v.srcObject = s;
+          void v.play();
+        }
+        timer = window.setTimeout(tick, 600);
+      })
+      .catch(() => onFail());
+
+    return () => {
+      stopped = true;
+      if (timer) window.clearTimeout(timer);
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="picker-result">
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        style={{ width: "100%", borderRadius: 12, background: "#000", aspectRatio: "3 / 4", objectFit: "cover" }}
+      />
+      <div className="t-body">{hint}</div>
+      <button type="button" className="btn btn-text" onClick={onCancel}>
+        Cancel
+      </button>
     </div>
   );
 }

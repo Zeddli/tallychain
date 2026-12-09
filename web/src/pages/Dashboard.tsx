@@ -237,7 +237,7 @@ export default function Dashboard() {
         ) : (
           <>
             <Check size={20} />
-            All clear · {trolleys.length} trolleys moving stock · {cartonsTracked} cartons tracked
+            All clear · {trolleys.length} {trolleys.length === 1 ? "trolley" : "trolleys"} ready · {cartonsTracked} cartons tracked
           </>
         )}
       </div>

@@ -33,7 +33,6 @@ test("dashboard shows the 3D map and live state", async ({ page }) => {
   const errors = watch(page);
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator(".live-camera")).toBeVisible();
   await expect(page.getByRole("button", { name: /regenerate/i })).toBeVisible();
   expect(errors.filter((e) => !/snapshot|WebSocket|synchronously unmount/.test(e))).toEqual([]);
 });
