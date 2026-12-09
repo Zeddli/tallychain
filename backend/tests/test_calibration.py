@@ -167,3 +167,73 @@ def test_calibration_rejects_bad_rack_counts(tmp_path, monkeypatch):
         calibration.save_racks([])
     with pytest.raises(ValueError):
         calibration.save_racks([{"id": f"RACK-{c}", "x": 1, "y": 1, "w": 2, "h": 2} for c in "ABCDE"])
+
+
+# ---- rack camera shelf lines ----
+
+LINES = {
+    "RACK-A": {
+        "lines": [
+            {"y": 900.0, "x0": 100.0, "x1": 500.0},
+            {"y": 700.0, "x0": 100.0, "x1": 500.0},
+            {"y": 500.0, "x0": 100.0, "x1": 500.0},
+            {"y": 300.0, "x0": 100.0, "x1": 500.0},
+        ]
+    }
+}
+
+
+def test_rackcam_roundtrip(tmp_path):
+    client, _store = make_client(tmp_path)
+    with client:
+        assert client.get("/calibration/rackcam").json() == {"rackcam": {}}
+        r = client.post("/calibration/rackcam", json=LINES)
+        assert r.status_code == 200
+        assert r.json() == {"rackcam": LINES}
+        assert client.get("/calibration/rackcam").json() == {"rackcam": LINES}
+    assert calibration.load_rackcam() == LINES
+
+
+def test_rackcam_validation(tmp_path):
+    client, _store = make_client(tmp_path)
+    with client:
+        # unknown rack
+        assert client.post("/calibration/rackcam", json={"RACK-Z": {"lines": [{"y": 1, "x0": 0, "x1": 2}]}}).status_code == 422
+        # too many lines
+        five = {"RACK-A": {"lines": [{"y": i, "x0": 0, "x1": 2} for i in range(5)]}}
+        assert client.post("/calibration/rackcam", json=five).status_code == 422
+        # malformed line
+        assert client.post("/calibration/rackcam", json={"RACK-A": {"lines": [{"y": 1}]}}).status_code == 422
+
+
+def test_worker_uses_calibrated_shelf_lines_bottom_first(tmp_path):
+    from vision import worker
+
+    store = Store(str(tmp_path / "s.db"))
+    app = create_app(store=store, run_tick_loop=False)
+    client = TestClient(app)
+    with client:
+        assert client.post("/calibration/rackcam", json=LINES).status_code == 200
+    lines = worker._calibrated_lines()
+    assert lines[0] == ("RACK-A", 1, 100.0, 500.0, 900.0)  # bottom line = level 1
+    assert lines[3] == ("RACK-A", 4, 100.0, 500.0, 300.0)  # top line = level 4
+    # the worker assigns cartons with these lines like any other lines
+    obs = worker._rack_observations([(100, 300.0, 280.0, 20.0)], 0.0, lines)
+    assert len(obs) == 1
+    assert (obs[0].rack, obs[0].level) == ("RACK-A", 4)
+
+
+def test_worker_shelf_marker_fallback_when_no_lines(tmp_path):
+    from vision import worker
+
+    worker._LINE_CACHE = (0.0, [])
+    dets = [
+        (26, 100.0, 800.0, 30.0),  # RACK-A L1 left
+        (27, 400.0, 800.0, 30.0),  # RACK-A L1 right
+        (28, 100.0, 500.0, 30.0),  # RACK-A L2 left
+        (29, 400.0, 500.0, 30.0),  # RACK-A L2 right
+        (100, 250.0, 450.0, 20.0),  # carton between L2 and L1
+    ]
+    obs = worker._rack_observations(dets, 0.0, worker._calibrated_lines())
+    assert len(obs) == 1
+    assert (obs[0].rack, obs[0].level) == ("RACK-A", 2)

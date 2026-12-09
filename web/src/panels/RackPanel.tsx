@@ -1,4 +1,4 @@
-/* Rack drawer (design 3.5): front-view drawing, shelves L3 → L1 top to
+/* Rack drawer (design 3.5): front-view drawing, shelves L4 → L1 top to
    bottom, SKU chips with counts, last movement per level, --danger left edge
    on a shelf with a run-out alert. */
 
@@ -15,7 +15,7 @@ interface Props {
 }
 
 export default function RackPanel({ name, cartons, alerts, moves, nowMs }: Props) {
-  const levels = [3, 2, 1];
+  const levels = [4, 3, 2, 1];
   const hasRunout = alerts.some(
     (a) => a.kind === "runout" && (a.location === name || a.location.startsWith(`${name}/`))
   );

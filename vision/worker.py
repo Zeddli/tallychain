@@ -16,6 +16,7 @@ Usage (from repo root):
 
 import argparse
 import json
+import os
 import time
 
 import cv2
@@ -97,13 +98,24 @@ def _floor_detections(
 def _calibrated_lines(max_levels: int = 4) -> list[tuple[str, int, float, float, float]]:
     """(rack, level, x0, x1, y) tuples from calibration.json rackcam lines.
 
-    Lines are stored bottom-first (level 1 = floor shelf).
+    Lines are stored bottom-first (level 1 = floor shelf). The file is
+    re-read only when its mtime changes (checked every frame, cheap).
     """
-    lines: list[tuple[str, int, float, float, float]] = []
-    for rack, view in calibration.load_rackcam().items():
-        for i, line in enumerate(view.get("lines", [])):
-            lines.append((rack, i + 1, line["x0"], line["x1"], line["y"]))
-    return lines
+    global _LINE_CACHE  # noqa: F824
+    try:
+        mtime = os.path.getmtime(calibration.path())
+    except OSError:
+        return []
+    if _LINE_CACHE[0] != mtime:
+        lines: list[tuple[str, int, float, float, float]] = []
+        for rack, view in calibration.load_rackcam().items():
+            for i, line in enumerate(view.get("lines", [])):
+                lines.append((rack, i + 1, line["x0"], line["x1"], line["y"]))
+        _LINE_CACHE = (mtime, lines)
+    return _LINE_CACHE[1]
+
+
+_LINE_CACHE: tuple[float, list[tuple[str, int, float, float, float]]] = (0.0, [])
 
 
 def _rack_observations(

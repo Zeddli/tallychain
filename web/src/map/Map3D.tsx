@@ -249,11 +249,11 @@ function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: bool
 
 const RACK_W_FALLBACK = 30;
 const RACK_D_FALLBACK = 14;
-const POST_H = 46;
-const SHELF_YS = [6, 21, 36]; // level 1..3, bottom shelf lowest (4 levels land with the rack-camera step)
+const POST_H = 52;
+const SHELF_YS = [6, 19, 32, 45]; // level 1..4, bottom shelf lowest
 const SLOTS = 5;
 const CART = { W: 5, H: 8, D: 10 }; // carton in a slot
-const HOLE_YS = [9, 18, 27, 36]; // perforation marks along the uprights
+const HOLE_YS = [9, 20, 31, 42, 51]; // perforation marks along the uprights
 
 interface PartSpec {
   p: Vec3;

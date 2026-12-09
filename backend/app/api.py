@@ -298,6 +298,42 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             await manager.broadcast({"type": "rack", "data": asdict(rack)})
         return {"racks": store.racks_payload()}
 
+    @app.get("/calibration/rackcam")
+    async def get_rackcam(request: Request) -> dict:
+        return {"rackcam": calibration.load_rackcam()}
+
+    @app.post("/calibration/rackcam")
+    async def post_rackcam(request: Request, rackcam: dict) -> dict:
+        """Shelf lines per rack from the /setup "Rack camera" tab.
+
+        {"RACK-A": {"lines": [{"y", "x0", "x1"}, ...]}} in rack-camera
+        pixels; lines are stored bottom-first (level 1 = floor shelf),
+        up to RACK_LEVELS lines per rack.
+        """
+        if not isinstance(rackcam, dict):
+            raise HTTPException(status_code=422, detail="object of rack -> lines required")
+        cleaned: dict[str, dict] = {}
+        for rack, view in rackcam.items():
+            if rack not in {f"RACK-{c}" for c in _RACK_LETTERS}:
+                raise HTTPException(status_code=422, detail=f"unknown rack: {rack}")
+            lines = view.get("lines", []) if isinstance(view, dict) else []
+            if not 1 <= len(lines) <= config.RACK_LEVELS:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{rack}: 1-{config.RACK_LEVELS} shelf lines required",
+                )
+            try:
+                cleaned[rack] = {
+                    "lines": [
+                        {"y": float(l["y"]), "x0": float(l["x0"]), "x1": float(l["x1"])}
+                        for l in lines
+                    ]
+                }
+            except (KeyError, TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="each line needs y, x0, x1")
+        calibration.save_rackcam(cleaned)
+        return {"rackcam": cleaned}
+
     @app.get("/state")
     async def get_state(request: Request) -> dict:
         store = request.app.state.store
