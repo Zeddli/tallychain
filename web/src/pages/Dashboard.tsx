@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "lucide-react";
 /* the three.js chunk (three + react-three-fiber + drei) loads on demand */
 const Map3D = lazy(() => import("../map/Map3D"));
-import { apiGet } from "../api";
+import { apiGet, apiPost } from "../api";
 import AlertList from "../panels/AlertList";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
@@ -155,6 +155,21 @@ export default function Dashboard() {
     setSearchRows(null);
   }
 
+  // Rebuild the floor plan from the latest overhead frame (POST
+  // /floor/regenerate); the 3D map follows the "floor"/"rack" WS updates.
+  function regenerateFloor() {
+    apiPost<{ floor: { w: number; h: number } }>("/floor/regenerate")
+      .then((res) =>
+        setToast(
+          `Floor plan rebuilt: ${Math.round(res.floor.w)} × ${Math.round(res.floor.h)} cm`
+        )
+      )
+      .catch(() => setToast("No overhead frame yet — start the camera worker"))
+      .finally(() => {
+        window.setTimeout(() => setToast(null), 2500);
+      });
+  }
+
   const paused = tally.status === "paused";
   const connecting = tally.status !== "live";
 
@@ -245,6 +260,7 @@ export default function Dashboard() {
               extraRoute={searchRoute}
               onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
               onSelectRack={(name) => setDrawer({ kind: "rack", name })}
+              onRegenerateFloor={regenerateFloor}
             />
           </Suspense>
         </div>

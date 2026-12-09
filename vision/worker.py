@@ -213,7 +213,6 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                 time.sleep(0.1)
                 continue
             frame_no += 1
-            h_px, w_px = frame.shape[:2]
             _post_frame(client, api, frame, "rack" if mode == "rack" else "overhead", dry_run)
             detections = detect(detector, frame)
             if mode == "rack":
@@ -235,9 +234,10 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                     last_scale_posted = _persist_scale(
                         client, api, px_scale, last_scale_posted, dry_run
                     )
-                    if px_scale.px_per_cm is not None:
-                        fw, fh = px_scale.floor_size(w_px, h_px)
-                        _post_floor(client, api, fw, fh, dry_run)
+                    # The floor plan is NOT rebuilt from every frame: the
+                    # dashboard's "Regenerate floor plan" button calls
+                    # POST /floor/regenerate, which reuses the latest frame
+                    # plus the px_per_cm persisted here.
                 obs = _floor_detections(detections, px_scale, H, time.time())
             if obs:
                 payload = [
@@ -279,15 +279,6 @@ def _persist_scale(
         calibration.save_vision({"px_per_cm": round(v, 3)})
         return v
     return last_posted
-
-
-def _post_floor(client, api: str, w: float, h: float, dry_run: bool) -> None:
-    if dry_run or client is None:
-        return
-    try:
-        client.post(f"{api}/floor", json={"w": round(w, 1), "h": round(h, 1)})
-    except Exception:
-        pass  # floor size is a nicety; observations still flow
 
 
 def _post_frame(client, api: str, frame, cam: str, dry_run: bool) -> None:

@@ -878,6 +878,8 @@ interface Props {
   floor?: FloorSize | null;
   /* dashed search route (floor centre -> first search result), floor cm */
   extraRoute?: { from: { x: number; y: number }; to: { x: number; y: number } } | null;
+  /* POST /floor/regenerate (the floor plan is rebuilt on demand, not per frame) */
+  onRegenerateFloor?: () => void;
   onSelectTrolley: (id: string) => void;
   onSelectRack: (id: string) => void;
 }
@@ -895,6 +897,7 @@ export default function Map3D({
   highlightIds,
   floor,
   extraRoute,
+  onRegenerateFloor,
   onSelectTrolley,
   onSelectRack,
 }: Props) {
@@ -1041,6 +1044,11 @@ export default function Map3D({
         <button type="button" onClick={() => setPreset("3d")}>
           Reset
         </button>
+        {onRegenerateFloor && (
+          <button type="button" onClick={onRegenerateFloor}>
+            Regenerate floor plan
+          </button>
+        )}
       </div>
 
       <div className="map-legend" aria-hidden="true">
