@@ -654,7 +654,8 @@ function Trolley3D({
   useEffect(() => {
     target.current.set(tx, 0, tz);
   }, [tx, tz]);
-  const ghost = treatAsLastSeen;
+  // a parked trolley the camera isn't currently seeing still looks normal
+  const ghost = treatAsLastSeen && false;
   useFrame((_, delta) => {
     const g = group.current;
     if (!g) return;
@@ -714,9 +715,9 @@ function Trolley3D({
   const unseenSec = Math.max(0, nowSec - trolley.last_seen_ts);
   let pill =
     status === "idle"
-      ? `Idle ${fmtSeconds(idleSec)}`
+      ? "Parked"
       : status === "last_seen"
-        ? `Last seen ${fmtSeconds(unseenSec)} ago`
+        ? "Parked"
         : "Moving";
   let tone: CalloutTone = "info";
   if (stalledFor !== null) {

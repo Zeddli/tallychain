@@ -12,6 +12,7 @@ Strategy rules in priority order (Review Focus 7 = in-flight stock counts):
 """
 
 import math
+from backend.app import config
 
 from backend.app.strategy import plan, score
 from backend.app.models import RackState, Task, TrolleyState
@@ -135,8 +136,9 @@ def test_no_second_check_while_one_open():
     assert [t.kind for t in p.actions] == []
 
 
-def test_rebalance_empty_trolley_to_near_rack_a():
+def test_rebalance_empty_trolley_to_near_rack_a(monkeypatch):
     # no idle empty trolley within 30 cm of Rack A -> pull the nearest one in
+    monkeypatch.setattr(config, "EMPTY_TROLLEY_NEAR_CM", 30.0)
     trolleys = {
         "T1": trolley("T1", status="idle", contents={SKU: 3}, x=30.0, y=60.0),
         "T2": trolley("T2", contents={}, x=60.0, y=40.0),  # 32 cm: too far

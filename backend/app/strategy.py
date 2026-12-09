@@ -213,7 +213,7 @@ def plan(
     in_range = [
         t
         for t in idle_empty
-        if math.hypot(t.x - ax, t.y - ay) <= config.NEAR_RACK_CM
+        if math.hypot(t.x - ax, t.y - ay) <= config.EMPTY_TROLLEY_NEAR_CM
     ]
     need = config.TARGET_EMPTY_TROLLEYS_NEAR_RACK_A - len(in_range)
     if need > 0:

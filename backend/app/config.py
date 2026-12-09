@@ -115,7 +115,9 @@ PICK_RATE_WINDOW_S = 600.0
 CONF_MIN = 0.8
 RESERVE_FLOOR = 2  # cartons per SKU Rack B never goes below
 STALL_AFTER_S = 30.0
-NEAR_RACK_CM = 30.0  # "near Rack A" naming in alert text
+NEAR_RACK_CM = 30.0
+# an idle empty trolley this close to Rack A counts as already in place
+EMPTY_TROLLEY_NEAR_CM = 60.0  # "near Rack A" naming in alert text
 TASK_ETA_S = 90.0
 COVER_MIN = 30.0  # strategy refills to 30 minutes of demand
 TARGET_EMPTY_TROLLEYS_NEAR_RACK_A = 1  # idle empty trolleys within NEAR_RACK_CM
