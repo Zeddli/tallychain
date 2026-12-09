@@ -49,6 +49,12 @@ def tick_trolleys(store: Store, now: float) -> list[dict]:
 
 
 def detect_missing(store: Store, now: float) -> list[dict]:
+    last_cctv = store.last_obs_ts.get("cctv")
+    if last_cctv is not None and now - last_cctv > config.LAST_SEEN_AMBER_S:
+        # The camera feed stopped: visible counts drop to 0 and every carton
+        # would look missing. Pause detection and clear artefact alerts that
+        # were raised only because the feed went silent.
+        return _clear_silence_missing(store, last_cctv)
     before = {cid: c.missing for cid, c in store.cartons.items()}
     alerts = cartons.find_missing(
         store.cartons, now, _visible_counts(store.cartons, now), store.trolleys, store.racks
@@ -57,6 +63,25 @@ def detect_missing(store: Store, now: float) -> list[dict]:
     messages = [{"type": "alert", "data": asdict(a)} for a in alerts]
     for cid, c in store.cartons.items():
         if c.missing and not before.get(cid, True):
+            messages.append({"type": "carton", "data": asdict(c)})
+    return messages
+
+
+def _clear_silence_missing(store: Store, last_cctv: float) -> list[dict]:
+    """While the feed is silent: undo missing flags for cartons whose missing
+    alert was raised after the last observation (a silent-feed artefact, not
+    a real vanish). Alerts raised while the feed was live stay. Idempotent."""
+    messages: list[dict] = []
+    for a in [a for a in store.alerts if a.kind == "missing" and a.ts > last_cctv]:
+        store.alerts.remove(a)
+        messages.append({"type": "alert_clear", "id": a.id})
+        try:
+            marker_id = int(a.id.split("-")[1])  # "missing-114-35"
+        except (IndexError, ValueError):
+            continue
+        c = store.cartons.get(marker_id)
+        if c is not None and c.missing:
+            c.missing = False
             messages.append({"type": "carton", "data": asdict(c)})
     return messages
 

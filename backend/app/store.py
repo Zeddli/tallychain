@@ -38,6 +38,9 @@ class Store:
         self.tasks: dict[str, Task] = {}
         self.waves: list[PickWave] = []
         self.events: list[dict] = []
+        # last observation ts per source ("cctv", "rackcam", "picker"): lets
+        # the tick loop tell a live camera from a silent one
+        self.last_obs_ts: dict[str, float] = {}
         self.current_plan: StrategyPlan | None = None
         self.plan_signature: tuple | None = None
         # stable-id alerts currently true (runout / delay), updated in place
@@ -73,6 +76,9 @@ class Store:
             self.conn.commit()
 
             ordered = sorted(obs, key=lambda o: o.ts)
+            for o in ordered:
+                if o.ts > self.last_obs_ts.get(o.source, float("-inf")):
+                    self.last_obs_ts[o.source] = o.ts
             trolley_obs = [o for o in ordered if o.marker_id in config.TROLLEY_MARKERS]
             shelf_obs = [
                 o

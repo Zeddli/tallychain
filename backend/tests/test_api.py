@@ -337,6 +337,82 @@ def test_tick_flags_missing_carton(tmp_path):
     assert alert.rm_at_risk == 96.0
 
 
+def test_silent_feed_pauses_missing_detection(tmp_path):
+    """Bug fix: when the camera feed stops entirely (no observations), visible
+    counts drop to 0 and every carton would be flagged missing. Missing
+    detection must pause while the feed is silent (> LAST_SEEN_AMBER_S), so
+    after 5 min of silence only the genuinely missing alert(s) remain."""
+    client, store = make_client(tmp_path)
+    with client:
+        # T1 parked with two cartons; 101 stops being seen at t=10 while the
+        # feed keeps posting -> genuinely missing, flagged at t=25.
+        client.post(
+            "/observations",
+            json=[
+                obs(10, 60.0, 40.0, 0.0),
+                obs(101, 61.0, 41.0, 0.0),
+                obs(102, 59.0, 39.0, 0.0),
+            ],
+        )
+        for t in range(1, 26):
+            batch = [obs(10, 60.0, 40.0, float(t)), obs(102, 59.0, 39.0, float(t))]
+            if t < 10:
+                batch.append(obs(101, 61.0, 41.0, float(t)))
+            client.post("/observations", json=batch)
+            tick(store, float(t))
+        missing = [a for a in store.alerts if a.kind == "missing"]
+        assert len(missing) == 1
+        assert missing[0].text == "1 × MILO-24 missing from T1"
+        # the feed stops: 5 min of fake time, ticks only, no observations
+        for t in range(26, 326):
+            tick(store, float(t))
+    missing = [a for a in store.alerts if a.kind == "missing"]
+    assert len(missing) == 1  # only the genuine one, no feed-silence artefacts
+    assert missing[0].text == "1 × MILO-24 missing from T1"
+    assert store.cartons[101].missing is True
+    assert store.cartons[102].missing is False
+
+
+def test_silent_feed_clears_alerts_raised_after_the_last_observation(tmp_path):
+    """Missing alerts raised after the last cctv observation were only raised
+    because the feed went silent; once silence is detected they are cleared
+    (and re-raised if the feed resumes and the carton is still gone)."""
+    client, store = make_client(tmp_path)
+    with client:
+        # 101 leaves the scene at t=8; the feed keeps posting until t=20.
+        client.post(
+            "/observations",
+            json=[
+                obs(10, 60.0, 40.0, 0.0),
+                obs(101, 61.0, 41.0, 0.0),
+                obs(102, 59.0, 39.0, 0.0),
+            ],
+        )
+        for t in range(1, 21):
+            batch = [obs(10, 60.0, 40.0, float(t)), obs(102, 59.0, 39.0, float(t))]
+            if t < 8:
+                batch.append(obs(101, 61.0, 41.0, float(t)))
+            client.post("/observations", json=batch)
+            tick(store, float(t))
+        assert not any(a.kind == "missing" for a in store.alerts)
+        # t=23: 101 unseen 15 s -> flagged while the feed is already silent
+        # (last observation t=20); the tick cannot know that yet.
+        tick(store, 23.0)
+        assert [a.kind for a in store.alerts if a.kind == "missing"] == ["missing"]
+        # t=31: silence (23 s > LAST_SEEN_AMBER_S) detected -> artefact cleared
+        tick(store, 31.0)
+        assert not any(a.kind == "missing" for a in store.alerts)
+        assert store.cartons[101].missing is False
+        assert store.cartons[102].missing is False
+        # the feed resumes at t=35: 101 is still gone -> flagged again
+        client.post("/observations", json=[obs(10, 60.0, 40.0, 35.0), obs(102, 59.0, 39.0, 35.0)])
+        tick(store, 35.0)
+    missing = [a for a in store.alerts if a.kind == "missing"]
+    assert len(missing) == 1
+    assert missing[0].text == "1 × MILO-24 missing from T1"
+    assert store.cartons[101].missing is True
+
+
 def test_demo_scenario_end_state(tmp_path):
     """The scripted demo must end (Day-2 verify) with:
     Rack A keeping 3 MILO after the pick spike (runout reads "in 5 min");
