@@ -996,15 +996,112 @@ body,
   color: var(--ink);
 }
 
-/* ---- /whatif: what-if simulator (Task 9b) ---- */
+/* ---- /whatif: what-if floor simulator ---- */
 
 .whatif-body {
-  max-width: 720px;
+  max-width: 1160px;
   margin: 0 auto;
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.sim-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 880px) {
+  .sim-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sim-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sim-col-title {
+  font-size: var(--t-title-size);
+}
+
+.sim-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sim-chip {
+  font-size: var(--t-small-size);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 2px 10px;
+  background: var(--surface-sunk);
+}
+
+.sim-run {
+  align-self: flex-start;
+}
+
+/* shared top-down floor plan (SVG, 1 unit = 1 cm) */
+.floorplan {
+  width: 100%;
+  height: auto;
+  border-radius: var(--r);
+  background: var(--surface-sunk);
+  border: 1px solid var(--border);
+}
+
+.fp-floor {
+  fill: #eef2f7;
+}
+
+.fp-grid {
+  stroke: #cbd5e1;
+  stroke-width: 0.3;
+}
+
+.fp-rack {
+  fill: #94a3b8;
+  stroke: #475569;
+  stroke-width: 0.6;
+}
+
+.fp-label {
+  font-size: 4px;
+  font-weight: 600;
+  fill: #0f172a;
+  text-anchor: middle;
+}
+
+.fp-small-label {
+  font-size: 3.4px;
+  font-weight: 600;
+  fill: #475569;
+  text-anchor: middle;
+}
+
+.fp-trolley {
+  fill: var(--primary);
+  opacity: 0.9;
+}
+
+.fp-cam {
+  fill: var(--primary);
+}
+
+.fp-coverage {
+  fill: rgba(29, 78, 216, 0.05);
+  stroke: var(--primary);
+  stroke-width: 0.4;
+  stroke-dasharray: 2 1.6;
 }
 
 .whatif-params {

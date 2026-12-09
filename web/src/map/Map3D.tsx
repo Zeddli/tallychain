@@ -918,9 +918,9 @@ function useSmoothRacks(racks: Rack[], reduced: boolean): Rack[] {
   const [out, setOut] = useState<Rack[]>(racks);
   const curRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const targetRef = useRef(racks);
-  targetRef.current = racks;
 
   useEffect(() => {
+    targetRef.current = racks;
     const cur = curRef.current;
     for (const r of racks) {
       if (!cur.has(r.id)) cur.set(r.id, { x: r.x, y: r.y }); // new: snap
@@ -1139,7 +1139,7 @@ export default function Map3D({
         ))}
       </Canvas>
 
-      <div className="map3d-controls" role="group" aria-label="Camera presets">
+      <div className="map3d-controls" role="group" aria-label="Camera views">
         <button
           type="button"
           className={view.name === "3d" ? "active" : undefined}

@@ -21,7 +21,7 @@ function watch(page: Page) {
 for (const path of ["/dashboard", "/runner", "/picker", "/scan", "/whatif", "/connect", "/setup"]) {
   test(`page ${path} loads cleanly`, async ({ page }) => {
     const errors = watch(page);
-    await page.goto(path);
+    await page.goto(path, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle").catch(() => {});
     await page.waitForTimeout(1500);
     await expect(page.locator("body")).not.toBeEmpty();
@@ -31,21 +31,22 @@ for (const path of ["/dashboard", "/runner", "/picker", "/scan", "/whatif", "/co
 
 test("dashboard shows the 3D map and live state", async ({ page }) => {
   const errors = watch(page);
-  await page.goto("/dashboard");
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".live-camera")).toBeVisible();
   await expect(page.getByRole("button", { name: /regenerate/i })).toBeVisible();
   expect(errors.filter((e) => !/snapshot|WebSocket|synchronously unmount/.test(e))).toEqual([]);
 });
 
 test("regenerate floor plan gives feedback", async ({ page }) => {
-  await page.goto("/dashboard");
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /regenerate/i }).click();
   await expect(page.getByText(/floor|camera|frame/i).last()).toBeVisible({ timeout: 5000 });
 });
 
 test("scan page assigns a carton to T1 by number", async ({ page, request }) => {
   const errors = watch(page);
-  await page.goto("/scan");
+  await page.goto("/scan", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /^T1/ }).first().click();
   await page.getByPlaceholder("104").fill("105");
   await page.getByRole("button", { name: /assign/i }).click();
@@ -58,7 +59,7 @@ test("scan page assigns a carton to T1 by number", async ({ page, request }) => 
 
 test("what-if simulator runs and shows before/after", async ({ page }) => {
   const errors = watch(page);
-  await page.goto("/whatif");
+  await page.goto("/whatif", { waitUntil: "domcontentloaded" });
   const trolleys = page.getByLabel(/trolleys/i);
   await trolleys.fill("5");
   await page.getByRole("button", { name: /^run/i }).click();
@@ -68,15 +69,24 @@ test("what-if simulator runs and shows before/after", async ({ page }) => {
   expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
 });
 
+test("what-if page shows current and proposed floors side by side", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto("/whatif", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Current floor")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Proposed floor")).toBeVisible();
+  await expect(page.locator("svg.floorplan")).toHaveCount(2);
+  expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
+});
+
 test("setup page tabs render", async ({ page }) => {
-  await page.goto("/setup");
+  await page.goto("/setup", { waitUntil: "domcontentloaded" });
   await page.getByRole("tab", { name: "Racks", exact: true }).click();
   await expect(page.getByText(/drag a rectangle/i)).toBeVisible();
   await page.getByRole("tab", { name: "Rack camera", exact: true }).click();
 });
 
 test("dashboard nav links reach what-if and setup", async ({ page }) => {
-  await page.goto("/dashboard");
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await page.getByRole("link", { name: /what-if/i }).first().click();
   await expect(page).toHaveURL(/whatif/);
 });

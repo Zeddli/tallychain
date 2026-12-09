@@ -384,7 +384,7 @@ export default function Dashboard() {
         <a className="btn btn-text" href="/setup">
           Set up racks
         </a>
-        <span>Demo data: Live camera</span>
+        <span>Live camera · every carton tracked</span>
       </footer>
 
       {toast && <div className="toast">{toast}</div>}
