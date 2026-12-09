@@ -142,6 +142,62 @@ def test_scan_photo_bad_destination_is_422(tmp_path):
     assert r.status_code == 422
 
 
+def test_scan_identify_reports_cartons_without_changing_state(tmp_path):
+    """A photo with a seeded carton sticker (140) and an unknown one (150):
+    /scan/identify reports id, SKU and where each is now, ignores the
+    trolley marker, and the state is untouched."""
+    client, _store = make_client(tmp_path)
+    parts = [marker_png(140), marker_png(150), marker_png(10)]
+    images = [
+        cv2.imdecode(np.frombuffer(p, dtype=np.uint8), cv2.IMREAD_COLOR) for p in parts
+    ]
+    canvas = np.full((280, 3 * 280, 3), 255, dtype=np.uint8)
+    for i, img in enumerate(images):
+        canvas[:, i * 280 : (i + 1) * 280] = img
+    ok, buf = cv2.imencode(".png", canvas)
+    assert ok
+    files = {"image": ("photo.png", buf.tobytes(), "image/png")}
+    with client:
+        # identify is read-only: the state is byte-for-byte unchanged
+        state_before = client.get("/state").json()
+        r = client.post("/scan/identify", files=files)
+        assert r.status_code == 200
+        by_id = {c["marker_id"]: c for c in r.json()["cartons"]}
+        assert sorted(by_id) == [140, 150]  # trolley id 10 ignored
+        assert client.get("/state").json() == state_before
+        # seeded carton: its SKU and where it is now
+        assert by_id[140]["sku"] == "NESCAFE-12"
+        assert by_id[140]["location"] == "RACK-A"
+        assert by_id[140]["level"] == 3
+        assert by_id[140]["location_label"] == "Rack A, level 3"
+        # unknown carton: SKU from the id ranges, location unknown
+        assert by_id[150]["sku"] == "NESCAFE-12"
+        assert by_id[150]["location"] is None
+        assert by_id[150]["level"] is None
+        assert by_id[150]["location_label"] == "New carton"
+        # identify again after a scan: the carton reports its new spot.
+        # (scanning the unknown sticker onto T1 re-keys one NESCAFE-12 off
+        # RACK-A to 150 — the store's re-key rule, not identify's doing)
+        client.post("/scan", json={"carton": 150, "to": "T1"})
+        r2 = client.post("/scan/identify", files=files)
+        c150 = next(c for c in r2.json()["cartons"] if c["marker_id"] == 150)
+        assert c150["location"] == "T1"
+        assert c150["location_label"] == "On T1"
+
+
+def test_scan_identify_blank_image_returns_empty_list(tmp_path):
+    client, _store = make_client(tmp_path)
+    blank = np.full((200, 200, 3), 255, dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", blank)
+    assert ok
+    with client:
+        r = client.post(
+            "/scan/identify", files={"image": ("blank.png", buf.tobytes(), "image/png")}
+        )
+    assert r.status_code == 200
+    assert r.json() == {"cartons": []}
+
+
 def test_scan_broadcasts_carton_over_websocket(tmp_path):
     client, _store = make_client(tmp_path)
     with client:

@@ -47,10 +47,10 @@ test("regenerate floor plan gives feedback", async ({ page }) => {
 test("scan page assigns a carton to T1 by number", async ({ page, request }) => {
   const errors = watch(page);
   await page.goto("/scan", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^T1/ }).first().click();
+  await page.getByRole("button", { name: /type the number instead/i }).click();
   await page.getByPlaceholder("104").fill("105");
-  await page.getByRole("button", { name: /assign/i }).click();
-  await expect(page.getByText(/105/).last()).toBeVisible();
+  await page.getByRole("button", { name: /assign to t1/i }).click();
+  await expect(page.getByText(/carton 105 → t1/i)).toBeVisible();
   const s = await (await request.get("http://localhost:8000/state")).json();
   const c = (s.cartons ?? []).find((x: any) => x.marker_id === 105 || x.id === 105);
   expect(c?.location).toBe("T1");

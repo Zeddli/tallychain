@@ -996,6 +996,35 @@ body,
   color: var(--ink);
 }
 
+.scan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: 16px;
+  margin-top: 16px;
+}
+.scan-card-sku {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.scan-card-sub {
+  color: var(--ink-muted);
+}
+.scan-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.scan-manual-link {
+  margin-top: 16px;
+  align-self: flex-start;
+}
+
 /* ---- /whatif: what-if floor simulator ---- */
 
 .whatif-body {

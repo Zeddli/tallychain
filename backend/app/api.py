@@ -1,7 +1,7 @@
 """FastAPI routes + WebSocket broadcast.
 
-Wired routes: /observations, /handovers, /scan, /scan/photo, /floor,
-/floor/regenerate, /trolleys/{id}/button, /scale, /trolleys/{id}/task,
+Wired routes: /observations, /handovers, /scan, /scan/identify, /scan/photo,
+/floor, /floor/regenerate, /trolleys/{id}/button, /scale, /trolleys/{id}/task,
 /tasks (check), /tasks/{id}/accept|done|cancel, /waves, /state, /search,
 /strategy, /strategy/apply, /whatif (Task 9b), /ws.
 """
@@ -333,6 +333,42 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             applied.append({"carton": mid, "sku": carton.sku, "location": to})
         await _broadcast_trolleys_after_scan(store, manager, to)
         return {"marker_ids": marker_ids, "applied": applied}
+
+    @app.post("/scan/identify")
+    async def scan_identify(request: Request, image: UploadFile = File(...)) -> dict:
+        """Read-only sticker check for the phone: decode the ArUco ids in a
+        photo (same DICT_4X4_250 detector as vision/, trolley markers
+        ignored) and report each carton's SKU and where it is now. Nothing
+        changes: unknown carton ids still get their SKU from config.sku_of
+        with location None; no marker found -> {"cartons": []}."""
+        store = request.app.state.store
+        png_bytes = await image.read()
+        marker_ids = _decode_carton_ids(png_bytes)
+        cartons = []
+        for mid in marker_ids:
+            c = store.cartons.get(mid)
+            if c is None:
+                label = "New carton"
+            elif c.location in store.trolleys:
+                label = f"On {c.location}"
+            elif c.location in store.racks:
+                label = config.rack_display(c.location)
+                if c.level is not None:
+                    label = f"{label}, level {c.level}"
+            elif c.location == "FLOOR":
+                label = "On the floor"
+            else:
+                label = c.location
+            cartons.append(
+                {
+                    "marker_id": mid,
+                    "sku": c.sku if c is not None else (config.sku_of(mid) or "UNKNOWN"),
+                    "location": c.location if c is not None else None,
+                    "level": c.level if c is not None else None,
+                    "location_label": label,
+                }
+            )
+        return {"cartons": cartons}
 
     @app.post("/trolleys/{tid}/button")
     async def trolley_button(tid: str, request: Request) -> dict:

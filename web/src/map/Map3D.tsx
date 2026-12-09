@@ -596,7 +596,6 @@ function Trolley3D({
   cartons,
   stalledFor,
   treatAsLastSeen,
-  nowMs,
   selected,
   highlighted,
   reduced,
@@ -607,7 +606,6 @@ function Trolley3D({
   cartons: Carton[];
   stalledFor: number | null;
   treatAsLastSeen: boolean;
-  nowMs: number;
   selected: boolean;
   highlighted: boolean;
   reduced: boolean;
@@ -705,10 +703,7 @@ function Trolley3D({
     const layer = Math.floor(i / 4);
     return { pos: [col, T_DECK_TOP + T_CART.H / 2 + layer * (T_CART.H + 0.2), row], size: [T_CART.W, T_CART.H, T_CART.D], sku: c.sku };
   });
-  const nowSec = nowMs / 1000;
   const status = ghost ? "last_seen" : trolley.status;
-  const idleSec = Math.max(0, nowSec - trolley.moved_ts);
-  const unseenSec = Math.max(0, nowSec - trolley.last_seen_ts);
   let pill =
     status === "idle"
       ? "Parked"
@@ -1126,7 +1121,6 @@ export default function Map3D({
             cartons={cartons}
             stalledFor={stalled.get(t.id) ?? null}
             treatAsLastSeen={paused}
-            nowMs={nowMs}
             selected={selectedTrolleyId === t.id}
             highlighted={highlightIds.has(t.id)}
             reduced={reduced}
