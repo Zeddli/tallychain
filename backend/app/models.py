@@ -46,7 +46,7 @@ class CartonState:
     marker_id: int
     sku: str
     # a trolley id, a rack id (with level), or "FLOOR" (x, y is then the
-    # carton's own board position)
+    # carton's own floor position)
     location: str
     x: float
     y: float

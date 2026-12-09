@@ -1,5 +1,8 @@
 """Pixels -> board cm via the four corner markers (IDs 0-3).
 
+OPTIONAL legacy mode: on the plain table setup no corners are used and
+vision/scale.py maps pixels to floor cm from marker sizes. This module is
+only exercised when all four corner markers are seen.
 Corner order everywhere: TL, TR, BR, BL, mapped to
 (0,0), (120,0), (120,75), (0,75) board cm.
 """

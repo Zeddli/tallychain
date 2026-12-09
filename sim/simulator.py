@@ -2,13 +2,14 @@
 
 `python -m sim.simulator --scenario demo` posts the whole story to the API in
 real time. The script is a list of (second, action, ...) steps; every second
-each trolley, each carton riding a trolley, each parked carton and each
-rack's shelf markers is "seen" by the simulated overhead camera, exactly
-like the vision worker would (shelf markers 20-31 give the racks their live
-positions).
+each trolley, each carton riding a trolley and each parked carton is "seen"
+by the simulated overhead camera, exactly like the vision worker would.
 
-The floor is two racks and open floor — no zones:
-- Rack A (pick face) at (44, 12), Rack B (reserve) at (12, 12).
+No board, no shelf markers: coordinates are floor cm (the overhead camera
+frame scaled by marker size), and rack positions come from calibration
+(POST /calibration/racks via /setup). Until racks are calibrated the store
+falls back to config.RACK_DEFAULTS — Rack A (pick face) at (44, 12), Rack B
+(reserve) at (12, 12) — which is what the demo relies on.
 
 End state after SCENARIO_END_S (Day-2 verify):
 - Rack A keeps 3 x MILO-24 after the pick spike, so the runout alert reads
@@ -21,7 +22,7 @@ End state after SCENARIO_END_S (Day-2 verify):
 - exactly one `missing` alert: "1 x MILO-24 missing from T2 near Rack A".
 - T2 stalls 35 s (2 cartons) -> one `delay` alert and a `check` task.
 
-Positions are board centimetres; every approach path keeps more than the
+Positions are floor centimetres; every approach path keeps more than the
 8 cm trolley radius away from parked cartons, so nothing is relocated by
 accident and the only move events are the scripted loads.
 """
@@ -49,23 +50,6 @@ RIDING_OFFSETS = [
 ]
 
 SCENARIO_END_S = 49
-
-# Shelf-marker positions per rack, symmetric around the rack position so the
-# mean matches config.RACK_DEFAULTS (Rack A 44,12; Rack B 12,12).
-SHELF_MARKER_POS: dict[int, tuple[float, float]] = {
-    26: (40.0, 8.0),
-    27: (48.0, 8.0),
-    28: (40.0, 12.0),
-    29: (48.0, 12.0),
-    30: (40.0, 16.0),
-    31: (48.0, 16.0),
-    20: (8.0, 8.0),
-    21: (16.0, 8.0),
-    22: (8.0, 12.0),
-    23: (16.0, 12.0),
-    24: (8.0, 16.0),
-    25: (16.0, 16.0),
-}
 
 # The demo script: (second, action, ...) applied at the start of their second.
 #   ("trolley", tid, x, y)       trolley position from this second on
@@ -182,8 +166,6 @@ class DemoRun:
                     ts=t, marker_id=_TROLLEY_MARKER[tid], x=x, y=y, conf=1.0, source="cctv"
                 )
             )
-        for mid, (x, y) in SHELF_MARKER_POS.items():
-            obs.append(Observation(ts=t, marker_id=mid, x=x, y=y, conf=1.0, source="cctv"))
         for tid, carton_ids in self.riding.items():
             x, y = self.trolley_pos[tid]
             for cid in carton_ids:
