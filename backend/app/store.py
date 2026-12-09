@@ -212,21 +212,23 @@ class Store:
     def seed_inventory(self) -> None:
         """Opening stock for the live demo (silent; no-op when cartons exist).
 
-        RACK-A (the pick face) is LOW on MILO-24: 1 carton against a reserve
-        floor of 3. RACK-B holds the reserve: 4 x MILO-24 plus the other
-        SKUs spread over the shelf levels."""
+        RACK-A (the pick face) opens AT its floors — 3 x MILO-24 against a
+        reserve floor of 3 — so no shortage alert fires at startup; the
+        shortage appears once a MILO carton is scanned off the rack.
+        RACK-B holds the reserve: 4 x MILO-24 plus the other SKUs spread
+        over the shelf levels."""
         if self.cartons:
             return
         now = time.time()
         items = [
             # (marker_id, sku, rack, level)
             (100, "MILO-24", config.RACK_A, 1),
-            (140, "NESCAFE-12", config.RACK_A, 2),
-            (141, "NESCAFE-12", config.RACK_A, 2),
-            (160, "MAGGI-30", config.RACK_A, 3),
-            (161, "MAGGI-30", config.RACK_A, 3),
-            (190, "DUTCHLADY-6", config.RACK_A, 4),
-            (191, "DUTCHLADY-6", config.RACK_A, 4),
+            (101, "MILO-24", config.RACK_A, 1),
+            (102, "MILO-24", config.RACK_A, 2),
+            (140, "NESCAFE-12", config.RACK_A, 3),
+            (141, "NESCAFE-12", config.RACK_A, 3),
+            (160, "MAGGI-30", config.RACK_A, 4),
+            (161, "MAGGI-30", config.RACK_A, 4),
             # reserve rack: two cartons per shelf level
             (118, "MILO-24", config.RACK_B, 1),
             (119, "MILO-24", config.RACK_B, 1),

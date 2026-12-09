@@ -89,7 +89,8 @@ CARTON_GRAMS: dict[str, int] = {
 
 # Reserve floor per SKU (cartons a rack should never go below). SKUs not
 # listed use RESERVE_FLOOR. The pick face MILO-24 floor of 3 drives the
-# opening shortage (1 carton seeded on RACK-A).
+# demo shortage: the seed opens Rack A AT 3, and one MILO scanned off it
+# drops the count below the floor.
 RESERVE_FLOORS: dict[str, int] = {"MILO-24": 3}
 
 # Demo thresholds (tunable)

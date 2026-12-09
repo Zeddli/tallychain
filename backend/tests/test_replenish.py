@@ -28,15 +28,16 @@ def make_client(tmp_path, seed=True, monkeypatch=None):
 # ---- opening inventory ----
 
 
-def test_seed_inventory_puts_the_pick_face_low_on_milo(tmp_path):
+def test_seed_inventory_opens_the_pick_face_at_its_floors(tmp_path):
     store = make_store(tmp_path)
     store.seed_inventory()
     stock = store.stock_by_rack()
-    assert stock[("MILO-24", config.RACK_A)] == 1  # below the reserve floor of 3
+    assert stock[("MILO-24", config.RACK_A)] == 3  # exactly at the floor of 3
     assert stock[("MILO-24", config.RACK_B)] == 4
     assert config.reserve_floor_of("MILO-24") == 3
-    # the other SKUs sit at/above their floors on the pick face
-    for sku in ("NESCAFE-12", "MAGGI-30", "DUTCHLADY-6"):
+    # every seeded SKU sits at/above its floor on the pick face, so no
+    # shortage alert fires at startup
+    for sku in sorted({c.sku for c in store.cartons.values() if c.location == config.RACK_A}):
         assert stock[(sku, config.RACK_A)] >= config.reserve_floor_of(sku)
     # at most two cartons per shelf level
     from collections import Counter
@@ -59,39 +60,48 @@ def test_startup_seeds_the_inventory(tmp_path):
     stock = {}
     for c in state["cartons"]:
         stock[(c["sku"], c["location"])] = stock.get((c["sku"], c["location"]), 0) + 1
-    assert stock[("MILO-24", config.RACK_A)] == 1
+    assert stock[("MILO-24", config.RACK_A)] == 3
     assert stock[("MILO-24", config.RACK_B)] == 4
 
 
 # ---- shortage alerts ----
 
 
-def test_shortage_alert_fires_on_load_and_updates_with_scans(tmp_path):
+def test_no_shortage_on_load_then_one_after_a_milo_scan_to_t1(tmp_path):
     client, store = make_client(tmp_path)
     with client:
         tick(store, 1.0)
+        assert not any(a.kind == "shortage" for a in store.alerts)
+        # one MILO scanned off the pick face onto T1 drops Rack A to 2/3
+        assert client.post("/scan", json={"carton": 100, "to": "T1"}).status_code == 200
+        tick(store, 2.0)
         shortages = [a for a in store.alerts if a.kind == "shortage"]
         assert len(shortages) == 1
         assert shortages[0].id == "shortage-MILO-24-RACK-A"
         assert "MILO-24" in shortages[0].text and "Rack A" in shortages[0].text
-        assert shortages[0].rm_at_risk == pytest.approx(2 * 96.0)
-        # scans onto RACK-A cover the shortage (1 seeded + 2 scanned = 3)
-        for mid in (122, 123):
-            assert client.post("/scan", json={"carton": mid, "to": "RACK-A"}).status_code == 200
-        tick(store, 2.0)
-        assert not any(a.kind == "shortage" for a in store.alerts)
-        # ...and scanning one back off re-raises it
-        client.post("/scan", json={"carton": 122, "to": "T1"})
+        assert shortages[0].rm_at_risk == pytest.approx(1 * 96.0)
+        # scanning a second one off updates the alert
+        assert client.post("/scan", json={"carton": 101, "to": "T1"}).status_code == 200
         tick(store, 3.0)
-        assert any(a.kind == "shortage" for a in store.alerts)
+        shortages = [a for a in store.alerts if a.kind == "shortage"]
+        assert len(shortages) == 1
+        assert shortages[0].rm_at_risk == pytest.approx(2 * 96.0)
+        # ...and scanning both back onto the pick face clears it again
+        for mid in (100, 101):
+            client.post("/scan", json={"carton": mid, "to": "RACK-A"})
+        tick(store, 4.0)
+        assert not any(a.kind == "shortage" for a in store.alerts)
 
 
 # ---- replenishment plan ----
 
 
-def test_replenish_plan_moves_from_the_reserve_rack(tmp_path):
+def test_replenish_plan_moves_milo_from_the_reserve_rack(tmp_path):
     client, store = make_client(tmp_path)
     with client:
+        # two MILO scanned off the pick face onto T1: Rack A sits at 1/3
+        for mid in (100, 101):
+            assert client.post("/scan", json={"carton": mid, "to": "T1"}).status_code == 200
         r = client.post("/replenish/plan")
         assert r.status_code == 200
         body = r.json()
@@ -124,6 +134,37 @@ def test_replenish_plan_healthy_stock_has_no_steps(tmp_path, monkeypatch):
         body = client.post("/replenish/plan").json()
     assert body["steps"] == []
     assert body["summary"].startswith("All racks")
+
+
+# ---- unknown stickers scanned onto a trolley/floor take a carton off a rack ----
+
+
+def test_scan_unknown_milo_id_to_t1_takes_a_carton_off_the_pick_face(tmp_path):
+    client, store = make_client(tmp_path)
+    with client:
+        # sticker 105 is not seeded, but its id range says MILO-24
+        assert client.post("/scan", json={"carton": 105, "to": "T1"}).status_code == 200
+    stock = store.stock_by_rack()
+    # one carton was physically taken off the pick face
+    assert stock[("MILO-24", config.RACK_A)] == 2
+    assert stock[("MILO-24", config.RACK_B)] == 4  # reserve untouched
+    # the scanned sticker is that carton now; the total count is unchanged
+    assert len(store.cartons) == 15
+    assert store.cartons[105].sku == "MILO-24"
+    assert store.cartons[105].location == "T1"
+
+
+def test_scan_unknown_id_onto_a_rack_removes_nothing(tmp_path):
+    client, store = make_client(tmp_path)
+    with client:
+        assert client.post("/scan", json={"carton": 106, "to": "RACK-B"}).status_code == 200
+    stock = store.stock_by_rack()
+    # a scan onto a rack just adds the new carton there
+    assert stock[("MILO-24", config.RACK_A)] == 3
+    assert stock[("MILO-24", config.RACK_B)] == 5
+    assert len(store.cartons) == 16
+    assert store.cartons[106].sku == "MILO-24"
+    assert store.cartons[106].location == "RACK-B"
 
 
 # ---- Hunyuan explanation (HTTP mocked) ----

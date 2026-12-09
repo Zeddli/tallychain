@@ -170,6 +170,19 @@ def _apply_scan(store, carton_ref, to: str) -> CartonState:
     point = _scan_target_point(store, to)
     carton = store.cartons.get(marker_id)
     src = None
+    if carton is None and to not in store.racks:
+        # an unknown sticker scanned onto a trolley/floor was physically taken
+        # off a rack: take one carton of that SKU off the pick face (else the
+        # reserve) so the rack count drops, and re-key it to this sticker
+        sku = config.sku_of(marker_id)
+        for rack_id in (config.RACK_A, config.RACK_B):
+            taken = next(
+                (c for c in store.cartons.values() if c.sku == sku and c.location == rack_id),
+                None,
+            )
+            if taken is not None:
+                del store.cartons[taken.marker_id]
+                break
     if carton is None:
         # unknown carton: create it the same way a first camera sighting does
         carton = CartonState(
