@@ -6,9 +6,11 @@ each trolley, each carton riding a trolley and each parked carton is "seen"
 by the simulated overhead camera, exactly like the vision worker would.
 
 No board, no shelf markers: coordinates are floor centimetres on layout 0
-("side", backend/app/layouts.py): a 60 x 45 cm table with RACK-A (pick face)
-centred at (23, 3.5) and RACK-B (reserve) at (37, 3.5), both against the
-back edge. The store starts on this layout at startup.
+("side", backend/app/layouts.py): a 120 x 90 cm floor with RACK-A (pick face)
+centred at (36, 12) and RACK-B (reserve) at (84, 12), both against the back
+edge. Stocked-carton positions are offsets from the rack centres read from
+backend.app.layouts, so the script follows the layout. The store starts on
+this layout at startup.
 
 End state after SCENARIO_END_S (Day-2 verify):
 - Rack A keeps 3 x MILO-24 after the pick spike, so the runout alert reads
@@ -34,7 +36,7 @@ from dataclasses import asdict, dataclass
 
 import httpx
 
-from backend.app import config
+from backend.app import config, layouts
 from backend.app.models import Observation
 
 # Cartons ride inside the 8 cm trolley radius; one deterministic offset slot
@@ -57,64 +59,81 @@ SCENARIO_END_S = 49
 #   ("load", tid, [carton_ids])  the runner lifts these cartons onto the trolley
 #   ("stock", marker_id, x, y)   carton parked at a fixed spot (a rack)
 #   ("vanish", marker_id)        carton stops being seen (hidden / taken)
+
+_RACK_CENTRES = {r["id"]: (r["x"], r["y"]) for r in layouts.LAYOUTS[0]["racks"]}
+
+
+def _stock_pos(rack_id: str, dx: float, dy: float) -> tuple[float, float]:
+    """Floor position of a parked carton: an offset from the layout-0 rack
+    centre (backend/app/layouts.py), always inside RACK_RADIUS_CM."""
+    x, y = _RACK_CENTRES[rack_id]
+    return x + dx, y + dy
+
+
 SCENARIO: list[tuple] = [
     # -- t=0: opening state ------------------------------------------------
-    (0.0, "trolley", "T1", 30.0, 14.0),  # T1 waits in front of the racks
-    (0.0, "trolley", "T2", 40.0, 26.0),  # T2 waits holding 1 MILO + 2 NESCAFE
+    (0.0, "trolley", "T1", 60.0, 42.0),  # T1 waits at its home position
+    (0.0, "trolley", "T2", 60.0, 30.0),  # T2 waits holding 1 MILO + 2 NESCAFE
     (0.0, "trolley", "T3", 11.0, 36.0),  # T3 starts in the corner with 8 MILO
     (0.0, "load", "T2", [114, 134, 135]),  # 114 MILO-24, 134/135 NESCAFE-12
     (0.0, "load", "T3", [106, 107, 108, 109, 110, 111, 112, 113]),  # 8 x MILO-24
-    (0.0, "stock", 100, 16.0, 3.0),  # Rack A holds 9 x MILO-24 ...
-    (0.0, "stock", 101, 18.0, 3.0),
-    (0.0, "stock", 102, 20.0, 3.0),
-    (0.0, "stock", 103, 22.0, 3.0),
-    (0.0, "stock", 104, 24.0, 3.0),
-    (0.0, "stock", 105, 26.0, 3.0),
-    (0.0, "stock", 115, 17.0, 6.0),
-    (0.0, "stock", 116, 19.0, 6.0),
-    (0.0, "stock", 117, 21.0, 6.0),
-    (0.0, "stock", 118, 34.0, 3.0),  # ... Rack B holds 9 x MILO-24 (reserve)
-    (0.0, "stock", 119, 36.0, 3.0),
-    (0.0, "stock", 120, 38.0, 3.0),
-    (0.0, "stock", 121, 40.0, 3.0),
-    (0.0, "stock", 122, 42.0, 3.0),
-    (0.0, "stock", 123, 34.0, 6.0),
-    (0.0, "stock", 124, 36.0, 6.0),
-    (0.0, "stock", 125, 38.0, 6.0),
-    (0.0, "stock", 126, 42.0, 6.0),
-    (0.0, "stock", 130, 34.0, 9.0),  # plus NESCAFE and MAGGI
-    (0.0, "stock", 131, 42.0, 9.0),
-    (0.0, "stock", 132, 36.0, 12.0),
-    (0.0, "stock", 133, 44.0, 9.0),
-    (0.0, "stock", 160, 38.0, 12.0),
-    (0.0, "stock", 161, 40.0, 12.0),
+]
+# Rack A holds 9 x MILO-24; Rack B holds the reserve (9 x MILO-24) plus
+# NESCAFE and MAGGI. Every offset stays within RACK_RADIUS_CM of the rack
+# centre, so the camera "sees" each carton on its rack.
+for _cid, (_dx, _dy) in zip(
+    (100, 101, 102, 103, 104, 105, 115, 116, 117),  # Rack A: 9 x MILO-24
+    (
+        (-7.0, -0.5), (-5.0, -0.5), (-3.0, -0.5),
+        (-1.0, -0.5), (1.0, -0.5), (3.0, -0.5),
+        (-6.0, 2.5), (-4.0, 2.5), (-2.0, 2.5),
+    ),
+):
+    SCENARIO.append((0.0, "stock", _cid, *_stock_pos("RACK-A", _dx, _dy)))
+for _cid, (_dx, _dy) in zip(
+    (118, 119, 120, 121, 122, 123, 124, 125, 126),  # Rack B: 9 x MILO-24
+    (
+        (-3.0, -0.5), (-1.0, -0.5), (1.0, -0.5), (3.0, -0.5), (5.0, -0.5),
+        (-3.0, 2.5), (-1.0, 2.5), (1.0, 2.5), (5.0, 2.5),
+    ),
+):
+    SCENARIO.append((0.0, "stock", _cid, *_stock_pos("RACK-B", _dx, _dy)))
+for _cid, (_dx, _dy) in zip(
+    (130, 131, 132, 133, 160, 161),  # plus NESCAFE and MAGGI
+    (
+        (-3.0, 5.5), (5.0, 5.5), (-1.0, 8.5),
+        (7.0, 5.5), (1.0, 8.5), (3.0, 8.5),
+    ),
+):
+    SCENARIO.append((0.0, "stock", _cid, *_stock_pos("RACK-B", _dx, _dy)))
+SCENARIO += [
     # -- t=2-6: T1 drives below the Rack A stack and waits there -----------
-    (2.0, "trolley", "T1", 28.0, 13.0),
-    (4.0, "trolley", "T1", 26.0, 14.0),
-    (6.0, "trolley", "T1", 23.0, 15.0),  # parked 9 cm clear of the stack
+    (2.0, "trolley", "T1", 56.0, 36.0),
+    (4.0, "trolley", "T1", 46.0, 28.0),
+    (6.0, "trolley", "T1", 36.0, 23.5),  # parked 9 cm clear of the stack
     # -- t=12: T2 shifts across towards Rack A's side, then the MILO
     #    vanishes from it. MISSING_AFTER_S = 15 s, so the missing alert
     #    fires on the tick at t=35 ----------------------------------------
-    (12.0, "trolley", "T2", 33.0, 29.0),
+    (12.0, "trolley", "T2", 49.0, 36.0),
     (20.0, "vanish", 114),
     # -- t=14: T2 stops (nearer Rack A than Rack B). Idle from t=34,
     #    stalled from t=44 (35 s by t=49) -----------------------------------
-    (14.0, "trolley", "T2", 28.0, 32.0),
+    (14.0, "trolley", "T2", 31.0, 41.0),
     # -- t=10-20: T3 drives in and parks idle with its 8 MILO --------------
     (10.0, "trolley", "T3", 14.0, 33.0),
     (12.0, "trolley", "T3", 12.0, 31.0),
     (20.0, "trolley", "T3", 9.0, 28.0),  # parks; idle from t=40, never stalled
     # -- t=24-26: T1 drives below the Rack A stack and waits there ---------
-    (24.0, "trolley", "T1", 26.0, 15.0),
-    (26.0, "trolley", "T1", 23.0, 15.0),  # parked 9 cm clear of the stack
+    (24.0, "trolley", "T1", 32.0, 24.0),
+    (26.0, "trolley", "T1", 36.0, 23.5),  # parked 9 cm clear of the stack
     # -- t=42: pick spike - T1 loads 6 of the 9 MILO (confirmed t=43).
     #    Rack A keeps 3, so the alert says "runs out in 5 min"; T3 is idle,
     #    so the ladder fetches from T3 and moves the reserve ---------------
     (42.0, "load", "T1", [100, 101, 102, 103, 104, 105]),
     # -- t=44-48: T1 rolls away with the picked cartons --------------------
-    (44.0, "trolley", "T1", 30.0, 18.0),
-    (46.0, "trolley", "T1", 40.0, 24.0),
-    (48.0, "trolley", "T1", 52.0, 30.0),  # last move; never idle in-window
+    (44.0, "trolley", "T1", 44.0, 30.0),
+    (46.0, "trolley", "T1", 56.0, 40.0),
+    (48.0, "trolley", "T1", 72.0, 52.0),  # last move; never idle in-window
 ]
 
 # steps are applied in list order; keep them strictly by time

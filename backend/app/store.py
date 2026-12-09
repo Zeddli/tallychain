@@ -163,7 +163,13 @@ class Store:
         now = time.time()
         for tid, (x, y) in lay["trolley_home"].items():
             t = self.trolleys.get(tid)
-            if t is not None:
+            if t is None:
+                # the trolley is on the floor plan from the start, parked
+                self.trolleys[tid] = TrolleyState(
+                    id=tid, x=x, y=y, status="idle", last_seen_ts=now,
+                    contents={}, task_id=None, moved_ts=now,
+                )
+            else:
                 t.x, t.y = x, y
                 t.moved_ts = now
         rack_pos = {rid: (r.x, r.y) for rid, r in self.racks.items()}

@@ -8,7 +8,6 @@ import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "luci
 const Map3D = lazy(() => import("../map/Map3D"));
 import { apiGet, apiPost } from "../api";
 import AlertList from "../panels/AlertList";
-import LiveCamera from "../panels/LiveCamera";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
 import StrategyPanel from "../panels/StrategyPanel";
@@ -47,7 +46,7 @@ export default function Dashboard() {
     store.connect();
     const i = window.setInterval(() => setNowMs(Date.now()), 200);
     apiGet<{ racks: unknown[] }>("/calibration/racks")
-      .then((r) => setNeedsSetup(r.racks.length === 0))
+      .then(() => setNeedsSetup(false))
       .catch(() => setNeedsSetup(false));
     return () => window.clearInterval(i);
   }, []);
@@ -252,7 +251,6 @@ export default function Dashboard() {
 
       <div className="main">
         <div className="map-wrap">
-          <LiveCamera />
           <div className="map-area">
             <Suspense fallback={<div className="map-loading">Loading 3D map…</div>}>
               <Map3D

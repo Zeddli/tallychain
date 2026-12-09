@@ -8,7 +8,7 @@ persists the drawn racks to calibration.json and installs them in the store.
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import calibration, config
+from backend.app import calibration, config, layouts
 from backend.app.main import create_app
 from backend.app.models import RackState
 from backend.app.store import Store
@@ -127,11 +127,13 @@ def test_startup_applies_the_active_layout(tmp_path, monkeypatch):
     client = TestClient(app)
     with client:
         state = client.get("/state").json()
+    lay = layouts.LAYOUTS[0]
+    want_a = next(r for r in lay["racks"] if r["id"] == "RACK-A")
     assert state["layout"] == {"index": 0, "name": "side"}
-    assert state["floor"] == {"w": 60.0, "h": 45.0}
+    assert state["floor"] == dict(lay["floor"])
     racks = {r["id"]: r for r in state["racks"]}
-    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (23.0, 3.5)
-    assert racks["RACK-A"]["w"] == 14.0
+    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (want_a["x"], want_a["y"])
+    assert racks["RACK-A"]["w"] == want_a["w"]
     assert racks["RACK-B"]["levels"] == 4
 
 

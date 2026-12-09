@@ -166,9 +166,9 @@ def test_floor_regenerate_cycles_layouts_without_a_frame(tmp_path, monkeypatch):
         b0 = r0.json()
         assert b0["layout"] == 1
         assert b0["name"] == "aisle"
-        assert b0["floor"] == {"w": 60.0, "h": 45.0}
+        assert b0["floor"] == dict(layouts.LAYOUTS[1]["floor"])
         assert [r["id"] for r in b0["racks"]] == ["RACK-A", "RACK-B"]
-        assert store.floor == {"w": 60.0, "h": 45.0}
+        assert store.floor == dict(layouts.LAYOUTS[1]["floor"])
         # wraps back to the first layout
         r1 = client.post("/floor/regenerate")
         assert r1.json()["layout"] == 0
@@ -211,11 +211,14 @@ def test_floor_regenerate_broadcasts_floor_racks_and_cartons(tmp_path, monkeypat
     monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
     client, _store = make_client(tmp_path)
     with client:
-        client.post("/scan", json={"carton": 104, "to": "RACK-A"})
+        # RACK-B moves between the two layouts, so the carton on it is
+        # re-seated and broadcast (RACK-A sits at the same centre in both)
+        client.post("/scan", json={"carton": 104, "to": "RACK-B"})
         with client.websocket_connect("/ws") as ws:
             assert ws.receive_json()["type"] == "snapshot"
             client.post("/floor/regenerate")
-            types = [ws.receive_json()["type"] for _ in range(4)]
+            # floor, rack x2, trolley (T1 is re-homed from startup), carton
+            types = [ws.receive_json()["type"] for _ in range(5)]
         assert types[0] == "floor"
         assert types[1] == "rack"
         assert "carton" in types
