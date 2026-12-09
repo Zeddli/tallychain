@@ -89,7 +89,7 @@ export default function Scan() {
   // camera app via the file input
   function startScan() {
     setError(null);
-    if (window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function") {
+    if (window.isSecureContext && navigator.mediaDevices?.getUserMedia) {
       setPhase({ kind: "live" });
     } else {
       inputRef.current?.click();
