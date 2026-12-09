@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 from fastapi.testclient import TestClient
 
+from backend.app import config
 from backend.app.main import create_app, tick
 from backend.app.models import Observation, StrategyPlan, Task
 from backend.app.store import Store
@@ -87,6 +88,51 @@ def test_trolley_button_completes_accepted_task(tmp_path):
         assert r.status_code == 200
         assert r.json()["done"] is True
     assert store.tasks["task-2"].status == "done"
+
+
+def test_scale_floors_visible_counts_for_missing(tmp_path):
+    """Task 11: the load cell under Rack A floors visible_counts["RACK-A"].
+    A carton hidden under a stack (camera sees only the top one) is not
+    flagged missing while the scale still weighs 2 cartons; when the weight
+    drops to 1 carton, missing detection fires."""
+    assert config.CARTON_GRAMS["MILO-24"] == 100  # default 100 g per carton
+    client, store = make_client(tmp_path)
+    with client:
+        # two MILO cartons on Rack A, both seen at t=0 and t=1
+        client.post(
+            "/observations", json=[obs(101, 44.0, 12.0, 0.0), obs(102, 45.0, 12.0, 0.0)]
+        )
+        client.post(
+            "/observations", json=[obs(102, 45.0, 12.0, 1.0), obs(101, 44.0, 12.0, 1.0)]
+        )
+        # from t=2 the camera only sees the top carton (102); 101 is hidden
+        for t in range(2, 21):
+            client.post("/observations", json=[obs(102, 45.0, 12.0, float(t))])
+        # the load cell still reads 2 cartons of 100 g
+        r = client.post("/scale", json={"location": "RACK-A", "sku": "MILO-24", "grams": 200})
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "count": 2}
+        tick(store, 20.0)
+        assert not any(a.kind == "missing" for a in store.alerts)
+        # the bottom carton is removed: the scale reads 1 carton
+        client.post("/scale", json={"location": "RACK-A", "sku": "MILO-24", "grams": 100})
+        tick(store, 21.0)
+    missing = [a for a in store.alerts if a.kind == "missing"]
+    assert len(missing) == 1
+    assert missing[0].text == "1 × MILO-24 missing from Rack A near Rack A"
+    assert missing[0].location == "RACK-A"
+
+
+def test_scale_ignores_unknown_sku_and_malformed_posts(tmp_path):
+    """A scale post without grams/sku/location only logs; it must not set a
+    count floor (a floor of 0 would flag every Rack A carton missing)."""
+    client, store = make_client(tmp_path)
+    with client:
+        r = client.post("/scale", json={"location": "RACK-A", "sku": "MILO-24"})
+        r2 = client.post("/scale", json={"location": "RACK-A", "sku": "NOPE-1", "grams": 500})
+    assert r.json() == {"ok": True, "count": None}
+    assert r2.json() == {"ok": True, "count": 0}  # unknown sku leaves floor untouched
+    assert "RACK-A" not in store.scale_counts
 
 
 def test_trolley_task_endpoint_is_small(tmp_path):

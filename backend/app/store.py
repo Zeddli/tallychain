@@ -43,6 +43,8 @@ class Store:
         self.last_obs_ts: dict[str, float] = {}
         self.current_plan: StrategyPlan | None = None
         self.plan_signature: tuple | None = None
+        # last load-cell count per location (Task 11): floors visible_counts
+        self.scale_counts: dict[str, int] = {}
         # stable-id alerts currently true (runout / delay), updated in place
         self.active_runout: dict[str, Alert] = {}
         self.active_delays: dict[str, Alert] = {}
@@ -131,6 +133,14 @@ class Store:
                 (payload.get("ts", 0.0), type_, json.dumps(payload)),
             )
             self.conn.commit()
+
+    def apply_scale(self, location: str, sku: str, grams: float) -> int:
+        """Turn a load-cell reading into a carton-count floor for `location`
+        (Task 11). grams // CARTON_GRAMS[sku]; unknown SKUs are ignored."""
+        per = config.CARTON_GRAMS.get(sku)
+        if per:
+            self.scale_counts[location] = max(0, int(grams // per))
+        return self.scale_counts.get(location, 0)
 
     def _refresh_trolley_contents(self) -> None:
         for t in self.trolleys.values():

@@ -165,8 +165,14 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
 
     @app.post("/scale")
     async def scale(request: Request, body: dict) -> dict:
-        request.app.state.store.log_event("scale", {"ts": time.time(), **body})
-        return {"ok": True}
+        store = request.app.state.store
+        store.log_event("scale", {"ts": time.time(), **body})
+        grams = body.get("grams")
+        if isinstance(grams, (int, float)) and body.get("location") and body.get("sku"):
+            count = store.apply_scale(body["location"], body["sku"], float(grams))
+        else:
+            count = None
+        return {"ok": True, "count": count}
 
     @app.get("/trolleys/{tid}/task")
     async def trolley_task(tid: str, request: Request) -> dict:

@@ -67,6 +67,17 @@ SKU_RANGES: list[tuple[int, int, str, float]] = [
     (220, 249, "PAMPERS-4", 180.0),
 ]
 
+# Grams in one demo carton, as measured on the day with the scale_test
+# sketch ('c<grams>' calibration). The load-cell count is
+# grams // CARTON_GRAMS[sku] and floors visible_counts["RACK-A"].
+CARTON_GRAMS: dict[str, int] = {
+    "MILO-24": 100,
+    "DETTOL-12": 100,
+    "MAGGI-30": 100,
+    "COKE-24": 100,
+    "PAMPERS-4": 100,
+}
+
 # Demo thresholds (tunable)
 IDLE_AFTER_S = 20.0
 LAST_SEEN_AMBER_S = 10.0

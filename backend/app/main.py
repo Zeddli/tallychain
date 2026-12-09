@@ -30,13 +30,18 @@ TICK_INTERVAL_S = 1.0
 AUTO_APPLY = os.environ.get("TALLY_AUTO_APPLY", "1") == "1"
 
 
-def _visible_counts(cartons_map: dict, now: float) -> dict[str, int]:
-    """Cartons seen at each location in the last 2 s (the load-cell count
-    raises these where one exists, wired in Task 11)."""
+def _visible_counts(store: Store, now: float) -> dict[str, int]:
+    """Cartons seen at each location in the last 2 s. The load-cell count
+    (Task 11) floors the pick-face count: the scale weighs cartons the
+    overhead camera cannot see under a stack, and its count drops just the
+    same when one is removed, so missing detection still fires."""
     counts: dict[str, int] = {}
-    for c in cartons_map.values():
+    for c in store.cartons.values():
         if not c.missing and now - c.last_seen_ts <= VISIBLE_COUNT_WINDOW_S:
             counts[c.location] = counts.get(c.location, 0) + 1
+    scale_count = store.scale_counts.get(config.RACK_A)
+    if scale_count is not None:
+        counts[config.RACK_A] = max(counts.get(config.RACK_A, 0), scale_count)
     return counts
 
 
@@ -57,7 +62,7 @@ def detect_missing(store: Store, now: float) -> list[dict]:
         return _clear_silence_missing(store, last_cctv)
     before = {cid: c.missing for cid, c in store.cartons.items()}
     alerts = cartons.find_missing(
-        store.cartons, now, _visible_counts(store.cartons, now), store.trolleys, store.racks
+        store.cartons, now, _visible_counts(store, now), store.trolleys, store.racks
     )
     store.alerts.extend(alerts)
     messages = [{"type": "alert", "data": asdict(a)} for a in alerts]
