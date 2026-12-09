@@ -22,7 +22,7 @@ for (const path of ["/dashboard", "/runner", "/picker", "/scan", "/whatif", "/co
   test(`page ${path} loads cleanly`, async ({ page }) => {
     const errors = watch(page);
     await page.goto(path, { waitUntil: "domcontentloaded" });
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1500);
     await expect(page.locator("body")).not.toBeEmpty();
     expect(errors.filter((e) => !/snapshot|WebSocket|synchronously unmount/.test(e))).toEqual([]);
