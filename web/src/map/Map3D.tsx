@@ -893,6 +893,67 @@ function MissingMark({ at, board }: { at: { x: number; y: number }; board: Board
 
 /* ---- component ---- */
 
+/* Glide rack positions toward their targets (used when the floor layout
+   switches): each rendered rack eases from its previous position to the
+   new one instead of jumping. New racks snap into place. */
+function useSmoothRacks(racks: Rack[], reduced: boolean): Rack[] {
+  const [out, setOut] = useState<Rack[]>(racks);
+  const curRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const targetRef = useRef(racks);
+  targetRef.current = racks;
+
+  useEffect(() => {
+    const cur = curRef.current;
+    for (const r of racks) {
+      if (!cur.has(r.id)) cur.set(r.id, { x: r.x, y: r.y }); // new: snap
+    }
+    if (reduced) {
+      for (const r of racks) {
+        const c = cur.get(r.id);
+        if (c) {
+          c.x = r.x;
+          c.y = r.y;
+        }
+      }
+      setOut(racks);
+      return;
+    }
+    let raf = 0;
+    let first = true;
+    const tick = () => {
+      let moving = false;
+      for (const r of targetRef.current) {
+        const c = cur.get(r.id);
+        if (!c) continue;
+        const dx = r.x - c.x;
+        const dy = r.y - c.y;
+        if (Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15) {
+          c.x += dx * 0.16;
+          c.y += dy * 0.16;
+          moving = true;
+        } else {
+          c.x = r.x;
+          c.y = r.y;
+        }
+      }
+      if (moving || first) {
+        first = false;
+        setOut(
+          targetRef.current.map((r) => {
+            const c = cur.get(r.id);
+            return c ? { ...r, x: c.x, y: c.y } : r;
+          })
+        );
+        if (moving) raf = requestAnimationFrame(tick);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [racks, reduced]);
+
+  return out;
+}
+
 interface Props {
   trolleys: TrolleyState[];
   cartons: Carton[];
@@ -910,6 +971,8 @@ interface Props {
   extraRoute?: { from: { x: number; y: number }; to: { x: number; y: number } } | null;
   /* POST /floor/regenerate (the floor plan is rebuilt on demand, not per frame) */
   onRegenerateFloor?: () => void;
+  /* true while the floor scan runs: the button shows the progress */
+  floorScanning?: boolean;
   onSelectTrolley: (id: string) => void;
   onSelectRack: (id: string) => void;
 }
@@ -928,6 +991,7 @@ export default function Map3D({
   floor,
   extraRoute,
   onRegenerateFloor,
+  floorScanning,
   onSelectTrolley,
   onSelectRack,
 }: Props) {
@@ -937,11 +1001,12 @@ export default function Map3D({
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     []
   );
+  const smoothRacks = useSmoothRacks(racks, reduced);
   const rackById = useMemo(() => {
     const m = new Map<string, Rack>();
-    for (const r of racks) m.set(r.id, r);
+    for (const r of smoothRacks) m.set(r.id, r);
     return m;
-  }, [racks]);
+  }, [smoothRacks]);
 
   // delay alerts: stalled trolley outline + callout
   const stalled = useMemo(() => {
@@ -1007,8 +1072,8 @@ export default function Map3D({
         />
         <Rig view={view} reduced={reduced} />
         <Floor board={board} />
-        <RackStruct racks={racks} cartons={cartons} forecastByRack={forecastByRack} board={board} />
-        {racks.map((r) => (
+        <RackStruct racks={smoothRacks} cartons={cartons} forecastByRack={forecastByRack} board={board} />
+        {smoothRacks.map((r) => (
           <RackHit
             key={r.id}
             rack={r}
@@ -1075,8 +1140,12 @@ export default function Map3D({
           Reset
         </button>
         {onRegenerateFloor && (
-          <button type="button" onClick={onRegenerateFloor}>
-            Regenerate floor plan
+          <button
+            type="button"
+            onClick={onRegenerateFloor}
+            disabled={floorScanning}
+          >
+            {floorScanning ? "Scanning floor…" : "Regenerate floor plan"}
           </button>
         )}
       </div>

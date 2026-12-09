@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 from fastapi.testclient import TestClient
 
-from backend.app import calibration, config
+from backend.app import config, layouts
 from backend.app.main import create_app, tick
 from backend.app.models import Observation
 from backend.app.store import Store
@@ -154,79 +154,71 @@ def test_scan_broadcasts_carton_over_websocket(tmp_path):
             assert msg["data"]["location"] == "RACK-A"
 
 
-# ---- floor plan regenerated on demand ----
+# ---- floor plan layouts, switched on demand ----
 
 
-def test_floor_regenerate_409_without_frame(tmp_path, monkeypatch):
-    monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
-    client, _store = make_client(tmp_path)
-    with client:
-        r = client.post("/floor/regenerate")
-        assert r.status_code == 409
-        assert "frame" in r.json()["detail"].lower()
-
-
-def test_floor_regenerate_rebuilds_floor_and_racks(tmp_path, monkeypatch):
+def test_floor_regenerate_cycles_layouts_without_a_frame(tmp_path, monkeypatch):
     monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
     client, store = make_client(tmp_path)
-    calibration.save_vision({"px_per_cm": 16.0})
-    calibration.save_racks(
-        [{"id": "RACK-A", "x": 40.0, "y": 12.0, "w": 30.0, "h": 14.0}]
-    )
-    # a 640x480 overhead frame: floor = 640/16 x 480/16 = 40 x 30 cm
-    frame = np.full((480, 640, 3), 200, dtype=np.uint8)
-    ok, jpg = cv2.imencode(".jpg", frame)
-    assert ok
     with client:
-        client.post(
-            "/calibration/frame", params={"cam": "overhead"}, content=jpg.tobytes()
-        )
+        r0 = client.post("/floor/regenerate")
+        assert r0.status_code == 200
+        b0 = r0.json()
+        assert b0["layout"] == 1
+        assert b0["name"] == "aisle"
+        assert b0["floor"] == {"w": 60.0, "h": 45.0}
+        assert [r["id"] for r in b0["racks"]] == ["RACK-A", "RACK-B"]
+        assert store.floor == {"w": 60.0, "h": 45.0}
+        # wraps back to the first layout
+        r1 = client.post("/floor/regenerate")
+        assert r1.json()["layout"] == 0
+        assert r1.json()["name"] == "side"
+
+
+def test_floor_regenerate_racks_follow_the_layout(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
+    client, store = make_client(tmp_path)
+    with client:
+        client.post("/floor/regenerate")
+        expected = {r["id"]: r for r in layouts.LAYOUTS[1]["racks"]}
+        for rid, want in expected.items():
+            rack = store.racks[rid]
+            assert (rack.x, rack.y) == (want["x"], want["y"])
+            assert (rack.w, rack.h) == (want["w"], want["h"])
+
+
+def test_floor_regenerate_reseats_rack_cartons_and_rehomes_trolleys(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
+    client, store = make_client(tmp_path)
+    with client:
+        # T1 exists (marker 10) and carton 104 sits on RACK-A
+        client.post("/observations", json=[obs(10, 50.0, 20.0, 0.0)])
+        client.post("/scan", json={"carton": 104, "to": "RACK-A"})
+        old_rack = store.racks["RACK-A"]
+        assert store.cartons[104].x == old_rack.x
         r = client.post("/floor/regenerate")
         assert r.status_code == 200
-        body = r.json()
-        assert body["floor"] == {"w": 40.0, "h": 30.0}
-        assert body["racks"][0]["id"] == "RACK-A"
-        assert (body["racks"][0]["x"], body["racks"][0]["y"]) == (40.0, 12.0)
-        assert client.get("/state").json()["floor"] == {"w": 40.0, "h": 30.0}
-    assert store.floor == {"w": 40.0, "h": 30.0}
+        # layout 1: the carton follows RACK-A to its new centre...
+        new_rack = layouts.LAYOUTS[1]["racks"][0]
+        assert (store.cartons[104].x, store.cartons[104].y) == (new_rack["x"], new_rack["y"])
+        # ...and T1 parks at the new layout's home position
+        home_x, home_y = layouts.LAYOUTS[1]["trolley_home"]["T1"]
+        assert (store.trolleys["T1"].x, store.trolleys["T1"].y) == (home_x, home_y)
+        assert client.get("/state").json()["layout"] == {"index": 1, "name": "aisle"}
 
 
-def test_floor_regenerate_without_scale_is_409(tmp_path, monkeypatch):
+def test_floor_regenerate_broadcasts_floor_racks_and_cartons(tmp_path, monkeypatch):
     monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
     client, _store = make_client(tmp_path)
-    frame = np.full((480, 640, 3), 200, dtype=np.uint8)  # no markers visible
-    ok, jpg = cv2.imencode(".jpg", frame)
-    assert ok
     with client:
-        client.post(
-            "/calibration/frame", params={"cam": "overhead"}, content=jpg.tobytes()
-        )
-        r = client.post("/floor/regenerate")
-        assert r.status_code == 409
-        assert "scale" in r.json()["detail"].lower()
-
-
-def test_floor_regenerate_uses_markers_when_scale_missing(tmp_path, monkeypatch):
-    monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
-    client, _store = make_client(tmp_path)
-    # a trolley marker printed at exactly 1.8 cm per side at 72 px/cm scale:
-    # draw the marker at 144 px side -> px_per_cm = 144 / 1.8 = 80
-    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
-    image = cv2.aruco.generateImageMarker(dictionary, 10, 144)
-    frame = np.full((800, 1200, 3), 255, dtype=np.uint8)
-    frame[100:244, 100:244] = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-    ok, jpg = cv2.imencode(".jpg", frame)
-    assert ok
-    with client:
-        client.post(
-            "/calibration/frame", params={"cam": "overhead"}, content=jpg.tobytes()
-        )
-        r = client.post("/floor/regenerate")
-        assert r.status_code == 200
-        body = r.json()
-        # JPEG + corner refinement make the measured scale a little noisy
-        assert abs(body["floor"]["w"] - 15.0) < 0.5
-        assert abs(body["floor"]["h"] - 10.0) < 0.5
+        client.post("/scan", json={"carton": 104, "to": "RACK-A"})
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "snapshot"
+            client.post("/floor/regenerate")
+            types = [ws.receive_json()["type"] for _ in range(4)]
+        assert types[0] == "floor"
+        assert types[1] == "rack"
+        assert "carton" in types
 
 
 # ---- what-if simulator ----

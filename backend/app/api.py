@@ -36,7 +36,6 @@ from sim.simulator import (
     WhatIfParams,
     simulate,
 )
-from vision import scale as vision_scale
 from vision.worker import tuned_params as _tuned_aruco_params
 
 _RACK_LETTERS = ("A", "B", "C", "D")  # first rack = pick face RACK-A
@@ -68,6 +67,7 @@ def _snapshot(store) -> dict:
     return {
         "type": "snapshot",
         "floor": dict(store.floor),
+        "layout": store.layout_payload(),
         "racks": store.racks_payload(),
         "trolleys": [asdict(t) for t in store.trolleys.values()],
         "cartons": [asdict(c) for c in store.cartons.values()],
@@ -79,26 +79,6 @@ def _snapshot(store) -> dict:
 _ARUCO_DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
 # handover photos show the small 1 cm carton markers: use the tuned params
 _DETECTOR = cv2.aruco.ArucoDetector(_ARUCO_DICT, _tuned_aruco_params())
-
-
-def _detect_all(
-    detector: cv2.aruco.ArucoDetector, image
-) -> list[tuple[int, float, float, float]]:
-    """All marker detections in an image as (marker_id, cx, cy, side_px)."""
-    corners, ids, _rejected = detector.detectMarkers(image)
-    out: list[tuple[int, float, float, float]] = []
-    if ids is None:
-        return out
-    for marker_corners, mid in zip(corners, ids.flatten()):
-        out.append(
-            (
-                int(mid),
-                float(marker_corners[0][:, 0].mean()),
-                float(marker_corners[0][:, 1].mean()),
-                float(np.linalg.norm(marker_corners[0][0] - marker_corners[0][1])),
-            )
-        )
-    return out
 
 
 def _decode_carton_ids(png_bytes: bytes) -> list[int]:
@@ -440,48 +420,28 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
 
     @app.post("/floor/regenerate")
     async def regenerate_floor(request: Request) -> dict:
-        """Rebuild the floor plan on demand (the dashboard button).
+        """Switch to the next floor layout (cycles 0 -> 1 -> 0 ...).
 
-        Takes the latest overhead frame the backend holds, converts its size
-        to cm with the persisted px_per_cm (falling back to the markers
-        visible in that frame), and re-applies the saved rack calibration so
-        the racks sit in the new floor bounds. Broadcasts floor + racks.
-        """
+        Rebuilds the floor plan and racks in the store from
+        backend/app/layouts.py, re-seats rack cartons and re-homes trolleys,
+        then broadcasts everything that moved. Works with or without a
+        camera frame."""
         store = request.app.state.store
-        frame = request.app.state.frames.get("overhead")
-        if frame is None:
-            raise HTTPException(
-                status_code=409,
-                detail="no overhead frame yet; is the vision worker running?",
-            )
-        data = np.frombuffer(frame, dtype=np.uint8)
-        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        if image is None:
-            raise HTTPException(status_code=409, detail="overhead frame is not decodable")
-        ppc = calibration.load_vision().get("px_per_cm")
-        if not ppc:
-            # no persisted scale: measure the markers in this frame
-            detections = [
-                (mid, cx, cy, side)
-                for mid, cx, cy, side in _detect_all(_DETECTOR, image)
-            ]
-            ppc = vision_scale.estimate_px_per_cm(detections)
-        if not ppc:
-            raise HTTPException(
-                status_code=409,
-                detail="no scale yet: no sized marker seen; hold a carton or trolley in view",
-            )
-        h_px, w_px = image.shape[:2]
-        fw, fh = w_px / ppc, h_px / ppc
-        changed = store.set_floor(float(fw), float(fh))
-        if changed:
-            await manager.broadcast({"type": "floor", "data": dict(store.floor)})
-        saved = calibration.load_racks()
-        if saved:
-            store.apply_calibration_racks(saved, persist=False)
-            for rack in store.racks.values():
-                await manager.broadcast({"type": "rack", "data": asdict(rack)})
-        return {"floor": dict(store.floor), "racks": store.racks_payload()}
+        result = store.apply_layout(store.layout_index + 1)
+        await manager.broadcast({"type": "floor", "data": dict(store.floor)})
+        for rack in store.racks.values():
+            await manager.broadcast({"type": "rack", "data": asdict(rack)})
+        for t in store.trolleys.values():
+            await manager.broadcast({"type": "trolley", "data": asdict(t)})
+        for c in store.cartons.values():
+            if c.location in store.racks:
+                await manager.broadcast({"type": "carton", "data": asdict(c)})
+        return {
+            "layout": result["index"],
+            "name": result["name"],
+            "floor": result["floor"],
+            "racks": result["racks"],
+        }
 
     # ---- live camera relay: any number of browsers watch one camera ----
 
@@ -626,6 +586,7 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         store = request.app.state.store
         return {
             "floor": dict(store.floor),
+            "layout": store.layout_payload(),
             "racks": store.racks_payload(),
             "trolleys": [asdict(t) for t in store.trolleys.values()],
             "cartons": [asdict(c) for c in store.cartons.values()],

@@ -26,8 +26,9 @@ def obs(marker_id, x, y, ts, source="cctv", **kw):
     return asdict(Observation(ts=ts, marker_id=marker_id, x=x, y=y, conf=1.0, source=source, **kw))
 
 
-# Rack A stack positions (all within RACK_RADIUS_CM of the default position)
-RACK_A_STACK = [(41.0, 10.0), (43.0, 10.0), (45.0, 10.0), (47.0, 10.0), (41.0, 13.0), (43.0, 13.0)]
+# Rack A stack positions (all within RACK_RADIUS_CM of the layout-0 position:
+# RACK-A is centred at (23, 3.5) on the 60 x 45 side layout)
+RACK_A_STACK = [(20.0, 4.0), (22.0, 4.0), (24.0, 4.0), (26.0, 4.0), (20.0, 7.0), (22.0, 7.0)]
 
 
 def test_post_observations_updates_state(tmp_path):
@@ -102,14 +103,14 @@ def test_scale_floors_visible_counts_for_missing(tmp_path, monkeypatch):
     with client:
         # two MILO cartons on Rack A, both seen at t=0 and t=1
         client.post(
-            "/observations", json=[obs(101, 44.0, 12.0, 0.0), obs(102, 45.0, 12.0, 0.0)]
+            "/observations", json=[obs(101, 23.0, 4.0, 0.0), obs(102, 24.0, 4.0, 0.0)]
         )
         client.post(
-            "/observations", json=[obs(102, 45.0, 12.0, 1.0), obs(101, 44.0, 12.0, 1.0)]
+            "/observations", json=[obs(102, 24.0, 4.0, 1.0), obs(101, 23.0, 4.0, 1.0)]
         )
         # from t=2 the camera only sees the top carton (102); 101 is hidden
         for t in range(2, 21):
-            client.post("/observations", json=[obs(102, 45.0, 12.0, float(t))])
+            client.post("/observations", json=[obs(102, 24.0, 4.0, float(t))])
         # the load cell still reads 2 cartons of 100 g
         r = client.post("/scale", json={"location": "RACK-A", "sku": "MILO-24", "grams": 200})
         assert r.status_code == 200
@@ -186,37 +187,37 @@ def test_whatif_more_trolleys_never_worse_wait(tmp_path):
 
 
 def test_floor_from_worker_exposed_in_state(tmp_path):
-    """Table setup: the vision worker reports the floor plan size in cm
-    (overhead frame / px_per_cm); /state and the WS snapshot expose it."""
+    """The store starts on layout 0 (side): floor 60 x 45; POST /floor can
+    still override the size manually; /state and the WS snapshot expose it."""
     client, store = make_client(tmp_path)
     with client:
-        assert client.get("/state").json()["floor"] == {"w": 120.0, "h": 75.0}
+        assert client.get("/state").json()["floor"] == {"w": 60.0, "h": 45.0}
         r = client.post("/floor", json={"w": 115.2, "h": 64.8})
         assert r.status_code == 200
         assert client.get("/state").json()["floor"] == {"w": 115.2, "h": 64.8}
         # malformed posts are rejected, floor unchanged
         assert client.post("/floor", json={"w": 1}).status_code == 422
-    assert store.floor == {"w": 115.2, "h": 64.8}
-    with client:
         with client.websocket_connect("/ws") as ws:
             msg = ws.receive_json()
+    assert store.floor == {"w": 115.2, "h": 64.8}
     assert msg["floor"] == {"w": 115.2, "h": 64.8}
 
 
 def _park_and_load_six(client):
-    """T1 parked below the Rack A stack; 6 MILO on the rack; load at t=20/21."""
-    opening = [obs(10, 44.0, 26.0, 0.0)]
+    """T1 parked below the Rack A stack (layout 0); 6 MILO on the rack;
+    load at t=20/21."""
+    opening = [obs(10, 23.0, 15.0, 0.0)]
     opening += [obs(100 + i, x, y, 0.0) for i, (x, y) in enumerate(RACK_A_STACK)]
     client.post("/observations", json=opening)
     for t in range(1, 20):
-        batch = [obs(10, 44.0, 26.0, float(t))]
+        batch = [obs(10, 23.0, 15.0, float(t))]
         batch += [obs(100 + i, x, y, float(t)) for i, (x, y) in enumerate(RACK_A_STACK)]
         client.post("/observations", json=batch)
-    load = [obs(10, 44.0, 26.0, 20.0)]
-    load += [obs(100 + i, 44.0 + dx, 26.0 + dy, 20.0) for i, (dx, dy) in enumerate([(1, 1), (-1, 1), (1, -1), (-1, -1), (2.5, 0), (-2.5, 0)])]
+    load = [obs(10, 23.0, 15.0, 20.0)]
+    load += [obs(100 + i, 23.0 + dx, 15.0 + dy, 20.0) for i, (dx, dy) in enumerate([(1, 1), (-1, 1), (1, -1), (-1, -1), (2.5, 0), (-2.5, 0)])]
     client.post("/observations", json=load)
-    load = [obs(10, 44.0, 26.0, 21.0)]
-    load += [obs(100 + i, 44.0 + dx, 26.0 + dy, 21.0) for i, (dx, dy) in enumerate([(1, 1), (-1, 1), (1, -1), (-1, -1), (2.5, 0), (-2.5, 0)])]
+    load = [obs(10, 23.0, 15.0, 21.0)]
+    load += [obs(100 + i, 23.0 + dx, 15.0 + dy, 21.0) for i, (dx, dy) in enumerate([(1, 1), (-1, 1), (1, -1), (-1, -1), (2.5, 0), (-2.5, 0)])]
     client.post("/observations", json=load)
 
 
@@ -329,7 +330,7 @@ def test_search_finds_trolley_and_rack_rows(tmp_path, monkeypatch):
     assert len(rack_rows) == 1
     assert rack_rows[0]["location"] == "RACK-A"
     assert rack_rows[0]["qty"] == 3
-    assert (rack_rows[0]["x"], rack_rows[0]["y"]) == (44.0, 12.0)
+    assert (rack_rows[0]["x"], rack_rows[0]["y"]) == (23.0, 3.5)
 
 
 def test_cancel_task(tmp_path):
@@ -535,10 +536,10 @@ def test_demo_scenario_end_state(tmp_path, monkeypatch):
             tick(store, float(t))
         state = client.get("/state").json()
 
-    # racks come from calibration (tests use the config defaults until /setup)
+    # racks come from the startup layout 0 ("side", backend/app/layouts.py)
     racks = {r["id"]: r for r in state["racks"]}
-    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (44.0, 12.0)
-    assert (racks["RACK-B"]["x"], racks["RACK-B"]["y"]) == (12.0, 12.0)
+    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (23.0, 3.5)
+    assert (racks["RACK-B"]["x"], racks["RACK-B"]["y"]) == (37.0, 3.5)
     assert racks["RACK-A"]["levels"] == 4
 
     by_id = {t["id"]: t for t in state["trolleys"]}

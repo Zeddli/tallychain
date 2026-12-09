@@ -117,7 +117,9 @@ def test_get_calibration_racks_empty_before_setup(tmp_path):
         assert client.get("/calibration/racks").json() == {"racks": []}
 
 
-def test_calibration_racks_applied_at_startup(tmp_path, monkeypatch):
+def test_startup_applies_the_active_layout(tmp_path, monkeypatch):
+    """Startup puts the store on layout 0 (side): the internal layout, not
+    the persisted /setup racks, defines the floor plan."""
     monkeypatch.setenv("TALLY_CALIBRATION", str(tmp_path / "calibration.json"))
     calibration.save_racks(RACKS)
     store = Store(str(tmp_path / "s.db"))
@@ -125,9 +127,11 @@ def test_calibration_racks_applied_at_startup(tmp_path, monkeypatch):
     client = TestClient(app)
     with client:
         state = client.get("/state").json()
+    assert state["layout"] == {"index": 0, "name": "side"}
+    assert state["floor"] == {"w": 60.0, "h": 45.0}
     racks = {r["id"]: r for r in state["racks"]}
-    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (44.0, 12.0)
-    assert racks["RACK-A"]["w"] == 16.0
+    assert (racks["RACK-A"]["x"], racks["RACK-A"]["y"]) == (23.0, 3.5)
+    assert racks["RACK-A"]["w"] == 14.0
     assert racks["RACK-B"]["levels"] == 4
 
 

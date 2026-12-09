@@ -20,7 +20,7 @@ from dataclasses import asdict
 
 from fastapi import FastAPI
 
-from backend.app import calibration, cartons, config, delays, forecast, strategy, tracking
+from backend.app import cartons, config, delays, forecast, strategy, tracking
 from backend.app.api import ConnectionManager, add_routes
 from backend.app.models import Alert
 from backend.app.store import Store
@@ -233,11 +233,9 @@ def create_app(store: Store | None = None, run_tick_loop: bool = True) -> FastAP
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.store = store if store is not None else Store()
-        # racks calibrated in /setup live in calibration.json; apply them to
-        # the store (persist=False: the file is already the source of truth)
-        saved = calibration.load_racks()
-        if saved:
-            app.state.store.apply_calibration_racks(saved, persist=False)
+        # the floor plan starts on layout 0: floor size, rack positions and
+        # trolley home all come from backend/app/layouts.py
+        app.state.store.apply_layout(0)
         app.state.frames = {}  # latest camera JPEG per cam ("overhead", "rack")
         stop_event = None
         if run_tick_loop:

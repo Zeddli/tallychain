@@ -5,11 +5,10 @@ real time. The script is a list of (second, action, ...) steps; every second
 each trolley, each carton riding a trolley and each parked carton is "seen"
 by the simulated overhead camera, exactly like the vision worker would.
 
-No board, no shelf markers: coordinates are floor cm (the overhead camera
-frame scaled by marker size), and rack positions come from calibration
-(POST /calibration/racks via /setup). Until racks are calibrated the store
-falls back to config.RACK_DEFAULTS — Rack A (pick face) at (44, 12), Rack B
-(reserve) at (12, 12) — which is what the demo relies on.
+No board, no shelf markers: coordinates are floor centimetres on layout 0
+("side", backend/app/layouts.py): a 60 x 45 cm table with RACK-A (pick face)
+centred at (23, 3.5) and RACK-B (reserve) at (37, 3.5), both against the
+back edge. The store starts on this layout at startup.
 
 End state after SCENARIO_END_S (Day-2 verify):
 - Rack A keeps 3 x MILO-24 after the pick spike, so the runout alert reads
@@ -60,63 +59,62 @@ SCENARIO_END_S = 49
 #   ("vanish", marker_id)        carton stops being seen (hidden / taken)
 SCENARIO: list[tuple] = [
     # -- t=0: opening state ------------------------------------------------
-    (0.0, "trolley", "T1", 50.0, 22.0),  # T1 waits empty below Rack A
-    (0.0, "trolley", "T2", 58.0, 30.0),  # T2 waits holding 1 MILO + 2 DETTOL
-    (0.0, "trolley", "T3", 10.0, 60.0),  # T3 starts in the corner with 8 MILO
+    (0.0, "trolley", "T1", 30.0, 14.0),  # T1 waits in front of the racks
+    (0.0, "trolley", "T2", 40.0, 26.0),  # T2 waits holding 1 MILO + 2 DETTOL
+    (0.0, "trolley", "T3", 11.0, 36.0),  # T3 starts in the corner with 8 MILO
     (0.0, "load", "T2", [114, 134, 135]),  # 114 MILO-24, 134/135 DETTOL-12
     (0.0, "load", "T3", [106, 107, 108, 109, 110, 111, 112, 113]),  # 8 x MILO-24
-    (0.0, "stock", 100, 41.0, 10.0),  # Rack A holds 9 x MILO-24 ...
-    (0.0, "stock", 101, 43.0, 10.0),
-    (0.0, "stock", 102, 45.0, 10.0),
-    (0.0, "stock", 103, 47.0, 10.0),
-    (0.0, "stock", 104, 41.0, 13.0),
-    (0.0, "stock", 105, 43.0, 13.0),
-    (0.0, "stock", 115, 45.0, 13.0),
-    (0.0, "stock", 116, 47.0, 13.0),
-    (0.0, "stock", 117, 44.0, 16.0),
-    (0.0, "stock", 118, 10.0, 9.0),  # ... Rack B holds 9 x MILO-24 (reserve)
-    (0.0, "stock", 119, 12.0, 9.0),
-    (0.0, "stock", 120, 14.0, 9.0),
-    (0.0, "stock", 121, 10.0, 13.0),
-    (0.0, "stock", 122, 14.0, 13.0),
-    (0.0, "stock", 123, 12.0, 16.0),
-    (0.0, "stock", 124, 9.0, 12.0),
-    (0.0, "stock", 125, 15.0, 12.0),
-    (0.0, "stock", 126, 12.0, 7.0),
-    (0.0, "stock", 130, 8.0, 10.0),  # plus DETTOL and MAGGI
-    (0.0, "stock", 131, 16.0, 10.0),
-    (0.0, "stock", 132, 8.0, 14.0),
-    (0.0, "stock", 133, 16.0, 14.0),
-    (0.0, "stock", 160, 10.0, 15.0),
-    (0.0, "stock", 161, 14.0, 15.0),
+    (0.0, "stock", 100, 16.0, 3.0),  # Rack A holds 9 x MILO-24 ...
+    (0.0, "stock", 101, 18.0, 3.0),
+    (0.0, "stock", 102, 20.0, 3.0),
+    (0.0, "stock", 103, 22.0, 3.0),
+    (0.0, "stock", 104, 24.0, 3.0),
+    (0.0, "stock", 105, 26.0, 3.0),
+    (0.0, "stock", 115, 17.0, 6.0),
+    (0.0, "stock", 116, 19.0, 6.0),
+    (0.0, "stock", 117, 21.0, 6.0),
+    (0.0, "stock", 118, 34.0, 3.0),  # ... Rack B holds 9 x MILO-24 (reserve)
+    (0.0, "stock", 119, 36.0, 3.0),
+    (0.0, "stock", 120, 38.0, 3.0),
+    (0.0, "stock", 121, 40.0, 3.0),
+    (0.0, "stock", 122, 42.0, 3.0),
+    (0.0, "stock", 123, 34.0, 6.0),
+    (0.0, "stock", 124, 36.0, 6.0),
+    (0.0, "stock", 125, 38.0, 6.0),
+    (0.0, "stock", 126, 42.0, 6.0),
+    (0.0, "stock", 130, 34.0, 9.0),  # plus DETTOL and MAGGI
+    (0.0, "stock", 131, 42.0, 9.0),
+    (0.0, "stock", 132, 36.0, 12.0),
+    (0.0, "stock", 133, 44.0, 9.0),
+    (0.0, "stock", 160, 38.0, 12.0),
+    (0.0, "stock", 161, 40.0, 12.0),
     # -- t=2-6: T1 drives below the Rack A stack and waits there -----------
-    (2.0, "trolley", "T1", 47.5, 24.0),
-    (4.0, "trolley", "T1", 45.0, 26.0),
-    (6.0, "trolley", "T1", 42.0, 26.0),  # parked 13 cm clear of the stack
-    # -- t=12: T2 shifts, then the MILO vanishes from it. MISSING_AFTER_S
-    #    = 15 s, so the missing alert fires on the tick at t=35 -----------
-    (12.0, "trolley", "T2", 61.0, 32.0),
+    (2.0, "trolley", "T1", 28.0, 13.0),
+    (4.0, "trolley", "T1", 26.0, 14.0),
+    (6.0, "trolley", "T1", 23.0, 15.0),  # parked 9 cm clear of the stack
+    # -- t=12: T2 shifts across towards Rack A's side, then the MILO
+    #    vanishes from it. MISSING_AFTER_S = 15 s, so the missing alert
+    #    fires on the tick at t=35 ----------------------------------------
+    (12.0, "trolley", "T2", 33.0, 29.0),
     (20.0, "vanish", 114),
-    # -- t=14: T2 stops. Idle from t=34, stalled from t=44 (35 s by t=49) --
-    (14.0, "trolley", "T2", 58.0, 35.0),
+    # -- t=14: T2 stops (nearer Rack A than Rack B). Idle from t=34,
+    #    stalled from t=44 (35 s by t=49) -----------------------------------
+    (14.0, "trolley", "T2", 28.0, 32.0),
     # -- t=10-20: T3 drives in and parks idle with its 8 MILO --------------
-    (10.0, "trolley", "T3", 14.0, 54.0),
-    (12.0, "trolley", "T3", 19.0, 47.0),
-    (14.0, "trolley", "T3", 22.0, 44.0),
-    (16.0, "trolley", "T3", 25.0, 41.5),
-    (18.0, "trolley", "T3", 28.0, 39.0),
-    (20.0, "trolley", "T3", 31.0, 37.0),  # parks; idle from t=40
+    (10.0, "trolley", "T3", 14.0, 33.0),
+    (12.0, "trolley", "T3", 12.0, 31.0),
+    (20.0, "trolley", "T3", 9.0, 28.0),  # parks; idle from t=40, never stalled
     # -- t=24-26: T1 drives below the Rack A stack and waits there ---------
-    (24.0, "trolley", "T1", 47.0, 24.0),
-    (26.0, "trolley", "T1", 44.0, 26.0),  # parked 10 cm clear of the stack
+    (24.0, "trolley", "T1", 26.0, 15.0),
+    (26.0, "trolley", "T1", 23.0, 15.0),  # parked 9 cm clear of the stack
     # -- t=42: pick spike - T1 loads 6 of the 9 MILO (confirmed t=43).
     #    Rack A keeps 3, so the alert says "runs out in 5 min"; T3 is idle,
     #    so the ladder fetches from T3 and moves the reserve ---------------
     (42.0, "load", "T1", [100, 101, 102, 103, 104, 105]),
     # -- t=44-48: T1 rolls away with the picked cartons --------------------
-    (44.0, "trolley", "T1", 52.0, 30.0),
-    (46.0, "trolley", "T1", 64.0, 36.0),
-    (48.0, "trolley", "T1", 76.0, 42.0),  # last move; never idle in-window
+    (44.0, "trolley", "T1", 30.0, 18.0),
+    (46.0, "trolley", "T1", 40.0, 24.0),
+    (48.0, "trolley", "T1", 52.0, 30.0),  # last move; never idle in-window
 ]
 
 # steps are applied in list order; keep them strictly by time

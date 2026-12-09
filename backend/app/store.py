@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import asdict, replace
 
-from backend.app import calibration, config, tracking, cartons
+from backend.app import calibration, cartons, config, layouts, tracking, cartons
 from backend.app.models import Alert, CartonState, Observation, PickWave, RackState, StrategyPlan, Task, TrolleyState
 
 
@@ -52,6 +52,9 @@ class Store:
         self.active_runout: dict[str, Alert] = {}
         self.active_delays: dict[str, Alert] = {}
         self.task_seq = 0
+        # active floor layout index (layouts.LAYOUTS), switched by
+        # POST /floor/regenerate
+        self.layout_index: int = 0
         self._lock = threading.Lock()
 
     def add_observations(self, obs: list[Observation]) -> None:
@@ -137,6 +140,41 @@ class Store:
         if changed:
             self.floor = {"w": float(w), "h": float(h)}
         return changed
+
+    def apply_layout(self, index: int) -> dict:
+        """Switch to layouts.LAYOUTS[index]: rebuild the floor plan and the
+        racks, park trolleys at the layout's home positions and re-seat
+        rack cartons at the new rack centres. Returns
+        {"index", "name", "floor", "racks"}."""
+        lay = layouts.get(index)
+        self.layout_index = index % len(layouts.LAYOUTS)
+        self.floor = dict(lay["floor"])
+        self.racks = {
+            r["id"]: RackState(
+                id=r["id"], x=r["x"], y=r["y"], levels=config.RACK_LEVELS, w=r["w"], h=r["h"]
+            )
+            for r in lay["racks"]
+        }
+        now = time.time()
+        for tid, (x, y) in lay["trolley_home"].items():
+            t = self.trolleys.get(tid)
+            if t is not None:
+                t.x, t.y = x, y
+                t.moved_ts = now
+        rack_pos = {rid: (r.x, r.y) for rid, r in self.racks.items()}
+        for c in self.cartons.values():
+            if c.location in rack_pos:
+                c.x, c.y = rack_pos[c.location]
+        return {
+            "index": self.layout_index,
+            "name": lay["name"],
+            "floor": dict(self.floor),
+            "racks": self.racks_payload(),
+        }
+
+    def layout_payload(self) -> dict:
+        lay = layouts.get(self.layout_index)
+        return {"index": self.layout_index, "name": lay["name"]}
 
     def log_event(self, type_: str, payload: dict) -> None:
         """Append a non-observation event (handover, scale, ...) to the log."""

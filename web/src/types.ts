@@ -70,8 +70,16 @@ export interface Task {
   accepted_ts: number | null;
 }
 
+/* Active floor layout (backend layouts.LAYOUTS, switched by
+   POST /floor/regenerate). */
+export interface LayoutInfo {
+  index: number;
+  name: string;
+}
+
 export interface Snapshot {
   floor: FloorSize;
+  layout?: LayoutInfo;
   racks: Rack[];
   trolleys: Trolley[];
   cartons: Carton[];

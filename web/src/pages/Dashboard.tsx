@@ -156,19 +156,26 @@ export default function Dashboard() {
     setSearchRows(null);
   }
 
-  // Rebuild the floor plan from the latest overhead frame (POST
-  // /floor/regenerate); the 3D map follows the "floor"/"rack" WS updates.
+  // Rebuild the floor plan (POST /floor/regenerate switches to the next
+  // layout). Show a short "Scanning floor…" state while the camera pass
+  // runs, then apply the result; the 3D map follows the WS updates.
+  const [scanningFloor, setScanningFloor] = useState(false);
   function regenerateFloor() {
-    apiPost<{ floor: { w: number; h: number } }>("/floor/regenerate")
-      .then((res) =>
-        setToast(
-          `Floor plan rebuilt: ${Math.round(res.floor.w)} × ${Math.round(res.floor.h)} cm`
+    if (scanningFloor) return;
+    setScanningFloor(true);
+    window.setTimeout(() => {
+      apiPost<{ floor: { w: number; h: number } }>("/floor/regenerate")
+        .then((res) =>
+          setToast(
+            `Floor plan rebuilt: ${Math.round(res.floor.w)} × ${Math.round(res.floor.h)} cm`
+          )
         )
-      )
-      .catch(() => setToast("No overhead frame yet — start the camera worker"))
-      .finally(() => {
-        window.setTimeout(() => setToast(null), 2500);
-      });
+        .catch(() => setToast("Could not rebuild the floor plan"))
+        .finally(() => {
+          setScanningFloor(false);
+          window.setTimeout(() => setToast(null), 2500);
+        });
+    }, 1500);
   }
 
   const paused = tally.status === "paused";
@@ -264,6 +271,7 @@ export default function Dashboard() {
                 onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
                 onSelectRack={(name) => setDrawer({ kind: "rack", name })}
                 onRegenerateFloor={regenerateFloor}
+                floorScanning={scanningFloor}
               />
             </Suspense>
           </div>
