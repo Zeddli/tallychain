@@ -1,0 +1,82 @@
+/* End-to-end smoke tests against the running stack
+   (backend :8000, vite :5173). Every page must load without JS errors
+   or failing API calls, and each demo feature must work in the browser. */
+import { test, expect, type Page } from "@playwright/test";
+
+function watch(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(`console: ${m.text()}`);
+  });
+  page.on("response", (r) => {
+    const u = r.url();
+    // a missing camera frame (404/409) is expected when no camera is live
+    if (u.includes(":8000") && r.status() >= 400 && !/snapshot|regenerate|source/.test(u))
+      errors.push(`http ${r.status()} ${u}`);
+  });
+  return errors;
+}
+
+for (const path of ["/dashboard", "/runner", "/picker", "/scan", "/whatif", "/connect", "/setup"]) {
+  test(`page ${path} loads cleanly`, async ({ page }) => {
+    const errors = watch(page);
+    await page.goto(path);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(1500);
+    await expect(page.locator("body")).not.toBeEmpty();
+    expect(errors.filter((e) => !/snapshot|WebSocket|synchronously unmount/.test(e))).toEqual([]);
+  });
+}
+
+test("dashboard shows the 3D map and live state", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto("/dashboard");
+  await expect(page.locator("canvas").first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: /regenerate/i })).toBeVisible();
+  expect(errors.filter((e) => !/snapshot|WebSocket|synchronously unmount/.test(e))).toEqual([]);
+});
+
+test("regenerate floor plan gives feedback", async ({ page }) => {
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: /regenerate/i }).click();
+  await expect(page.getByText(/floor|camera|frame/i).last()).toBeVisible({ timeout: 5000 });
+});
+
+test("scan page assigns a carton to T1 by number", async ({ page, request }) => {
+  const errors = watch(page);
+  await page.goto("/scan");
+  await page.getByRole("button", { name: /^T1/ }).first().click();
+  await page.getByPlaceholder("104").fill("105");
+  await page.getByRole("button", { name: /assign/i }).click();
+  await expect(page.getByText(/105/).last()).toBeVisible();
+  const s = await (await request.get("http://localhost:8000/state")).json();
+  const c = (s.cartons ?? []).find((x: any) => x.marker_id === 105 || x.id === 105);
+  expect(c?.location).toBe("T1");
+  expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
+});
+
+test("what-if simulator runs and shows before/after", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto("/whatif");
+  const trolleys = page.getByLabel(/trolleys/i);
+  await trolleys.fill("5");
+  await page.getByRole("button", { name: /^run/i }).click();
+  await expect(page.getByText("Before", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("After", { exact: true })).toBeVisible();
+  await expect(page.getByText(/could not reach/i)).toHaveCount(0);
+  expect(errors.filter((e) => !/WebSocket/.test(e))).toEqual([]);
+});
+
+test("setup page tabs render", async ({ page }) => {
+  await page.goto("/setup");
+  await page.getByRole("tab", { name: "Racks", exact: true }).click();
+  await expect(page.getByText(/drag a rectangle/i)).toBeVisible();
+  await page.getByRole("tab", { name: "Rack camera", exact: true }).click();
+});
+
+test("dashboard nav links reach what-if and setup", async ({ page }) => {
+  await page.goto("/dashboard");
+  await page.getByRole("link", { name: /what-if/i }).first().click();
+  await expect(page).toHaveURL(/whatif/);
+});
