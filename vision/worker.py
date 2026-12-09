@@ -32,14 +32,18 @@ SCALE_PERSIST_MIN_CHANGE = 0.02  # persist px_per_cm after >2% change
 FRAME_POST_INTERVAL_S = 0.5  # latest JPEG -> /calibration/frame (the /setup page)
 
 
-def make_detector() -> cv2.aruco.ArucoDetector:
-    """Detector tuned for the small table markers (~15-25 px at 1080p)."""
-    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
+def tuned_params() -> cv2.aruco.DetectorParameters:
+    """Detector parameters tuned for the small table markers (~15-25 px at 1080p)."""
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     params.minMarkerPerimeterRate = 0.01  # default 0.03 misses small markers
     params.adaptiveThreshWinSizeMin = 3
-    return cv2.aruco.ArucoDetector(dictionary, params)
+    return params
+
+
+def make_detector() -> cv2.aruco.ArucoDetector:
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
+    return cv2.aruco.ArucoDetector(dictionary, tuned_params())
 
 
 def detect(

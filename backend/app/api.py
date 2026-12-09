@@ -28,6 +28,7 @@ from fastapi import (
 from backend.app import calibration, explain, search
 from backend.app import config
 from backend.app.models import Alert, Observation, PickWave, Task
+from vision.worker import tuned_params as _tuned_aruco_params
 
 _RACK_LETTERS = ("A", "B", "C", "D")  # first rack = pick face RACK-A
 
@@ -67,7 +68,8 @@ def _snapshot(store) -> dict:
 
 
 _ARUCO_DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
-_DETECTOR = cv2.aruco.ArucoDetector(_ARUCO_DICT)
+# handover photos show the small 1 cm carton markers: use the tuned params
+_DETECTOR = cv2.aruco.ArucoDetector(_ARUCO_DICT, _tuned_aruco_params())
 
 
 def _decode_carton_ids(png_bytes: bytes) -> list[int]:
