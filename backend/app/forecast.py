@@ -1,12 +1,12 @@
-"""Run-out forecast per (sku, location).
+"""Run-out forecast per (sku, rack).
 
-A pick (demand) = a move event whose src zone is FORWARD (the part before
-"/", so "FORWARD/L2" counts) and whose dst is a trolley id. Moves from
-RESERVE into FORWARD are replenishment, not demand. Stock keys use the zone
-only ("FORWARD"), all shelf levels summed.
+A pick (demand) = a move event whose src rack is RACK-A (the part before
+"/", so "RACK-A/L2" counts) and whose dst is a trolley id. Moves from RACK-B
+into RACK-A are replenishment, not demand. Stock keys use the rack only
+("RACK-A"), all shelf levels summed.
 
 Formula: rate = picks in the last PICK_RATE_WINDOW_S (excluding those inside
-a logged PickWave for that sku+location) / window minutes;
+a logged PickWave for that sku+rack) / window minutes;
 minutes left = stock / rate.
 """
 
@@ -15,9 +15,11 @@ import math
 from backend.app import config
 from backend.app.models import Alert, PickWave
 
+PICK_RACK = config.RACK_A
+
 
 def picks_by_location(events: list[dict], now: float) -> dict[tuple[str, str], list[float]]:
-    """Extract pick timestamps per (sku, zone) from move events.
+    """Extract pick timestamps per (sku, rack) from move events.
 
     Only picks within PICK_RATE_WINDOW_S of `now` are kept.
     """
@@ -25,16 +27,16 @@ def picks_by_location(events: list[dict], now: float) -> dict[tuple[str, str], l
     for ev in events:
         if ev.get("type") != "move":
             continue
-        src_zone = ev.get("src", "").split("/")[0]
+        src_rack = ev.get("src", "").split("/")[0]
         dst = ev.get("dst", "")
-        if src_zone != "FORWARD":
+        if src_rack != PICK_RACK:
             continue
         if dst not in config.TROLLEY_MARKERS.values():
             continue
         ts = ev.get("ts", 0.0)
         if now - ts > config.PICK_RATE_WINDOW_S:
             continue
-        key = (ev.get("sku", ""), src_zone)
+        key = (ev.get("sku", ""), src_rack)
         picks.setdefault(key, []).append(ts)
     return picks
 
@@ -75,7 +77,7 @@ def runout_alerts(
     now: float,
     waves: list[PickWave],
 ) -> list[Alert]:
-    """One runout alert per (sku, FORWARD location) that runs out inside
+    """One runout alert per (sku, RACK-A) that runs out inside
     RUNOUT_ALERT_MIN. rm_at_risk = the unmet demand inside COVER_MIN,
     valued in RM."""
     alerts: list[Alert] = []
@@ -95,7 +97,7 @@ def runout_alerts(
                 id=f"runout-{sku}-{loc}",
                 ts=now,
                 kind="runout",
-                text=f"{sku} runs out in {minutes:.0f} min at {loc}",
+                text=f"{sku} runs out in {minutes:.0f} min at {config.rack_display(loc)}",
                 rm_at_risk=shortfall * config.rm_of(sku),
                 location=loc,
             )

@@ -20,7 +20,7 @@ from dataclasses import asdict
 
 from fastapi import FastAPI
 
-from backend.app import cartons, delays, forecast, strategy, tracking
+from backend.app import cartons, config, delays, forecast, strategy, tracking
 from backend.app.api import ConnectionManager, add_routes
 from backend.app.models import Alert
 from backend.app.store import Store
@@ -51,7 +51,7 @@ def tick_trolleys(store: Store, now: float) -> list[dict]:
 def detect_missing(store: Store, now: float) -> list[dict]:
     before = {cid: c.missing for cid, c in store.cartons.items()}
     alerts = cartons.find_missing(
-        store.cartons, now, _visible_counts(store.cartons, now), store.trolleys
+        store.cartons, now, _visible_counts(store.cartons, now), store.trolleys, store.racks
     )
     store.alerts.extend(alerts)
     messages = [{"type": "alert", "data": asdict(a)} for a in alerts]
@@ -88,14 +88,14 @@ def _upsert_alerts(
 
 
 def detect_runout(store: Store, now: float) -> list[dict]:
-    stock_by = store.stock_by_zone()
+    stock_by = store.stock_by_rack()
     picks = forecast.picks_by_location(store.events, now)
     alerts = forecast.runout_alerts(stock_by, picks, now, store.waves)
     return _upsert_alerts(store, store.active_runout, alerts)
 
 
 def detect_delays(store: Store, now: float) -> list[dict]:
-    alerts = delays.find_delays(store.trolleys, store.tasks, now)
+    alerts = delays.find_delays(store.trolleys, store.tasks, now, store.racks)
     return _upsert_alerts(store, store.active_delays, alerts)
 
 
@@ -107,7 +107,7 @@ def _forecast_payload(
 ) -> list[dict]:
     out = []
     for (sku, loc), ts_list in picks.items():
-        if loc != "FORWARD":
+        if loc != config.RACK_A:
             continue
         rate = forecast.rate_per_min(ts_list, now, waves, sku, loc)
         if rate <= 0:
@@ -125,7 +125,7 @@ def _forecast_payload(
 
 
 def plan_strategy(store: Store, now: float) -> list[dict]:
-    stock_by = store.stock_by_zone()
+    stock_by = store.stock_by_rack()
     picks = forecast.picks_by_location(store.events, now)
     rates: dict[tuple[str, str], float] = {}
     for key, ts_list in picks.items():
@@ -135,7 +135,7 @@ def plan_strategy(store: Store, now: float) -> list[dict]:
     open_tasks = {
         tid: t for tid, t in store.tasks.items() if t.status in ("open", "accepted")
     }
-    plan = strategy.plan(store.trolleys, stock_by, rates, open_tasks, now)
+    plan = strategy.plan(store.trolleys, stock_by, rates, open_tasks, now, store.racks)
     messages: list[dict] = []
     signature = tuple((a.kind, a.sku, a.src, a.dst) for a in plan.actions)
     if plan.actions and signature != store.plan_signature:

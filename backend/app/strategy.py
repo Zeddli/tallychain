@@ -1,27 +1,29 @@
 """Rebalance + replenish strategy with a before -> after score.
 
 Rules in priority order:
-1. FORWARD (sku, location) with minutes_left < RUNOUT_ALERT_MIN: shortfall =
+1. RACK-A (sku) with minutes_left < RUNOUT_ALERT_MIN: shortfall =
    ceil(rate x COVER_MIN) - stock, minus the in-flight qty of every open or
-   accepted fetch/move/reorder task for the same sku with dst FORWARD; then
+   accepted fetch/move/reorder task for the same sku with dst RACK-A; then
    skip any action whose kind, sku, src, dst match an open or accepted task,
    whatever its qty (Review Focus 7).
-2. Stalled trolley -> a check task to its zone; skipped while a check or
+2. Stalled trolley -> a check task for the trolley; skipped while a check or
    rebalance task for the same trolley is open or accepted.
-3. Rebalance: zones in TARGET_EMPTY_TROLLEYS with fewer idle empty trolleys
-   than the target get the nearest idle empty trolley from another zone.
+3. Rebalance: keep TARGET_EMPTY_TROLLEYS_NEAR_RACK_A idle empty trolleys
+   within NEAR_RACK_CM of Rack A; pull the nearest idle empty trolley from
+   farther away when the target is not met.
 
 score_after = score recomputed with every action applied (fetch and move add
-qty to the FORWARD stock; reorder adds nothing within COVER_MIN).
+qty to the RACK-A stock; reorder adds nothing within COVER_MIN).
 """
 
 import math
 from dataclasses import replace
 
 from backend.app import config, ladder
-from backend.app.models import StrategyPlan, Task, TrolleyState
+from backend.app.models import RackState, StrategyPlan, Task, TrolleyState
 
 _INFLIGHT_KINDS = ("fetch", "move", "reorder")
+PICK_RACK = config.RACK_A
 
 
 def score(
@@ -30,13 +32,13 @@ def score(
     trolleys: dict[str, TrolleyState],
 ) -> dict[str, float]:
     """stockout_risk_min = minutes of unmet demand inside COVER_MIN over all
-    FORWARD SKUs; rm_at_risk = the same shortfall valued in RM;
+    RACK-A SKUs; rm_at_risk = the same shortfall valued in RM;
     idle_loaded_trolleys = idle trolleys still holding cartons."""
     risk_min = 0.0
     rm = 0.0
-    keys = set(stock_by) | {k for k in rates if k[1] == "FORWARD"}
+    keys = set(stock_by) | {k for k in rates if k[1] == PICK_RACK}
     for sku, loc in keys:
-        if loc != "FORWARD":
+        if loc != PICK_RACK:
             continue
         rate = rates.get((sku, loc), 0.0)
         if rate <= 0:
@@ -61,7 +63,7 @@ def _inflight_qty(sku: str, open_tasks: dict[str, Task]) -> int:
     return sum(
         t.qty
         for t in open_tasks.values()
-        if t.kind in _INFLIGHT_KINDS and t.sku == sku and t.dst == "FORWARD"
+        if t.kind in _INFLIGHT_KINDS and t.sku == sku and t.dst == PICK_RACK
     )
 
 
@@ -82,7 +84,6 @@ def _stalled(trolleys: dict[str, TrolleyState], now: float) -> list[TrolleyState
         if (
             t.status == "idle"
             and n >= 1
-            and t.zone == "AISLE"
             and now - t.moved_ts >= config.STALL_AFTER_S
         ):
             out.append(t)
@@ -95,16 +96,17 @@ def plan(
     rates: dict[tuple[str, str], float],
     open_tasks: dict[str, Task],
     now: float,
+    racks: dict[str, RackState] | None = None,
 ) -> StrategyPlan:
     before = score(stock_by, rates, trolleys)
     actions: list[Task] = []
     reasons: list[str] = []
 
-    # Rule 1: FORWARD run-outs, most urgent first.
+    # Rule 1: RACK-A run-outs, most urgent first.
     urgent = []
-    keys = set(stock_by) | {k for k in rates if k[1] == "FORWARD"}
+    keys = set(stock_by) | {k for k in rates if k[1] == PICK_RACK}
     for sku, loc in keys:
-        if loc != "FORWARD":
+        if loc != PICK_RACK:
             continue
         rate = rates.get((sku, loc), 0.0)
         if rate <= 0:
@@ -122,8 +124,8 @@ def plan(
         )
         if shortfall <= 0:
             continue
-        stock_by_zone = {
-            zone: qty for (s, zone), qty in stock_by.items() if s == sku
+        stock_by_rack = {
+            rack: qty for (s, rack), qty in stock_by.items() if s == sku
         }
         # Exclude donors whose fetch for this sku is already open or accepted,
         # so the ladder does not allocate their stock before we skip the action.
@@ -131,11 +133,11 @@ def plan(
             tid: t
             for tid, t in trolleys.items()
             if not any(
-                o.kind == "fetch" and o.sku == sku and o.src == tid and o.dst == "FORWARD"
+                o.kind == "fetch" and o.sku == sku and o.src == tid and o.dst == PICK_RACK
                 for o in open_tasks.values()
             )
         }
-        acts = ladder.recommend(sku, shortfall, "FORWARD", raidable, stock_by_zone)
+        acts = ladder.recommend(sku, shortfall, PICK_RACK, raidable, stock_by_rack)
         # The in-flight subtraction already reserved qty for any open task a
         # new action would duplicate, so drop it without reallocating.
         acts = [a for a in acts if not _matches_open(a, open_tasks)]
@@ -151,7 +153,7 @@ def plan(
         elif first.kind == "move":
             reasons.append(
                 f"{sku} runs out in {round(minutes)} min; move {first.qty} "
-                f"from RESERVE instead of reordering"
+                f"from {config.rack_display(first.src)} instead of reordering"
             )
         else:
             total = sum(a.qty for a in acts)
@@ -165,7 +167,9 @@ def plan(
                     f"Then fetch {extra.qty} from idle {extra.src} for {sku}"
                 )
             elif extra.kind == "move":
-                reasons.append(f"Then move {extra.qty} from RESERVE for {sku}")
+                reasons.append(
+                    f"Then move {extra.qty} from {config.rack_display(extra.src)} for {sku}"
+                )
             else:
                 reasons.append(f"Then reorder {extra.qty} of {sku}")
 
@@ -180,52 +184,58 @@ def plan(
         rm = sum(q * config.rm_of(s) for s, q in t.contents.items())
         actions.append(
             Task(
-                id=f"check:{t.id}:{t.id}->{t.zone}",
+                id=f"check:{t.id}:{t.id}->{t.id}",
                 ts=now,
                 kind="check",
                 sku="",
                 qty=0,
                 src=t.id,
-                dst=t.zone,
+                dst=t.id,
             )
         )
         reasons.append(
-            f"{t.id} stalled in {t.zone} with {n} cartons "
+            f"{t.id} stalled with {n} cartons "
             f"(RM {rm:.0f} at risk) — send a check"
         )
 
-    # Rule 3: rebalance empty trolleys toward the target zones.
-    for zone, target in config.TARGET_EMPTY_TROLLEYS.items():
-        idle_empty = [
-            t
-            for t in trolleys.values()
-            if t.status == "idle" and sum(t.contents.values()) == 0
-        ]
-        in_zone = [t for t in idle_empty if t.zone == zone]
-        need = target - len(in_zone)
-        if need <= 0:
-            continue
-        x_min, x_max = config.ZONES[zone]
-        cx = (x_min + x_max) / 2.0
-        donors = [t for t in idle_empty if t.zone != zone]
-        donors.sort(key=lambda t: (abs(t.x - cx) + abs(t.y - config.BOARD_H_CM / 2)))
+    # Rule 3: keep an idle empty trolley near Rack A.
+    racks = racks or {}
+    rack_a = racks.get(PICK_RACK)
+    if rack_a is None:
+        ax, ay = config.RACK_DEFAULTS[PICK_RACK]
+    else:
+        ax, ay = rack_a.x, rack_a.y
+    idle_empty = [
+        t
+        for t in trolleys.values()
+        if t.status == "idle" and sum(t.contents.values()) == 0
+    ]
+    in_range = [
+        t
+        for t in idle_empty
+        if math.hypot(t.x - ax, t.y - ay) <= config.NEAR_RACK_CM
+    ]
+    need = config.TARGET_EMPTY_TROLLEYS_NEAR_RACK_A - len(in_range)
+    if need > 0:
+        donors = [t for t in idle_empty if t not in in_range]
+        donors.sort(key=lambda t: math.hypot(t.x - ax, t.y - ay))
         for t in donors[:need]:
             if any(o.src == t.id and o.kind == "rebalance" for o in open_tasks.values()):
                 continue
             actions.append(
                 Task(
-                    id=f"rebalance:{t.id}:{t.id}->{zone}",
+                    id=f"rebalance:{t.id}:{t.id}->{PICK_RACK}",
                     ts=now,
                     kind="rebalance",
                     sku="",
                     qty=0,
                     src=t.id,
-                    dst=zone,
+                    dst=PICK_RACK,
                 )
             )
-            reasons.append(f"Move empty {t.id} to {zone} so stock can move faster")
+            reasons.append(f"Move empty {t.id} to Rack A so stock can move faster")
 
-    # score_after: apply fetch/move to FORWARD stock and to the trolleys.
+    # score_after: apply fetch/move to RACK-A stock and to the trolleys.
     after_stock = dict(stock_by)
     after_trolleys = {
         tid: replace(t, contents=dict(t.contents)) for tid, t in trolleys.items()

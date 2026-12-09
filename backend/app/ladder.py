@@ -1,9 +1,8 @@
 """Fetch -> move -> reorder recommendation ladder.
 
-1. Idle trolleys holding the SKU in RESERVE, FORWARD or AISLE only, largest
-   first -> fetch. Trolleys in STAGING or DISPATCH hold packed customer
-   orders and are never raided.
-2. RESERVE amount above RESERVE_FLOOR -> move (Review Focus 5: a donor is
+1. Idle trolleys holding the SKU, any position, largest first -> fetch.
+   A moving trolley is never raided.
+2. RACK-B amount above RESERVE_FLOOR -> move (Review Focus 5: a donor is
    never taken below the floor).
 3. Remainder -> reorder from the supplier.
 Stops when the shortfall is covered.
@@ -14,25 +13,22 @@ import math
 from backend.app import config
 from backend.app.models import Task, TrolleyState
 
-RAIDABLE_ZONES = {"RESERVE", "FORWARD", "AISLE"}
-
 
 def recommend(
     sku: str,
     shortfall: int,
     target: str,
     trolleys: dict[str, TrolleyState],
-    stock_by_zone: dict[str, int],
+    stock_by_rack: dict[str, int],
 ) -> list[Task]:
+    """stock_by_rack: rack id -> cartons of `sku` parked on that rack."""
     tasks: list[Task] = []
     remaining = shortfall
 
     donors = [
         t
         for t in trolleys.values()
-        if t.status == "idle"
-        and t.zone in RAIDABLE_ZONES
-        and t.contents.get(sku, 0) > 0
+        if t.status == "idle" and t.contents.get(sku, 0) > 0
     ]
     donors.sort(key=lambda t: t.contents.get(sku, 0), reverse=True)
     for t in donors:
@@ -52,18 +48,18 @@ def recommend(
         )
         remaining -= qty
 
-    reserve = stock_by_zone.get("RESERVE", 0)
+    reserve = stock_by_rack.get(config.RACK_B, 0)
     available = max(0, reserve - config.RESERVE_FLOOR)
     if remaining > 0 and available > 0:
         qty = min(available, remaining)
         tasks.append(
             Task(
-                id=f"move:{sku}:RESERVE->{target}",
+                id=f"move:{sku}:{config.RACK_B}->{target}",
                 ts=0.0,
                 kind="move",
                 sku=sku,
                 qty=qty,
-                src="RESERVE",
+                src=config.RACK_B,
                 dst=target,
             )
         )

@@ -1,15 +1,13 @@
 """Where is SKU X? Rows for the search drawer and map highlights.
 
-Trolley rows first (idle before moving), then zone rows per (zone, level).
-Row shape: {"location", "qty", "x", "y", "kind": "trolley"|"zone"} — trolley
-rows also carry "status", zone rows carry "level" so the UI can say
-"FORWARD · Level 2".
+Trolley rows first (idle before moving), then rack rows per (rack, level).
+Row shape: {"location", "qty", "x", "y", "kind": "trolley"|"rack"} — trolley
+rows also carry "status", rack rows carry "level" and the rack position so
+the UI can say "Rack A · Level 2" and highlight the rack on the map.
 """
 
-import math
-
 from backend.app import config
-from backend.app.models import CartonState, TrolleyState
+from backend.app.models import CartonState, RackState, TrolleyState
 
 _STATUS_ORDER = {"idle": 0, "moving": 1, "last_seen": 2}
 
@@ -18,8 +16,10 @@ def where(
     sku: str,
     trolleys: dict[str, TrolleyState],
     cartons: dict[int, CartonState],
+    racks: dict[str, RackState] | None = None,
 ) -> list[dict]:
     rows: list[dict] = []
+    racks = racks or {}
 
     trolley_rows = [
         {
@@ -36,23 +36,27 @@ def where(
     trolley_rows.sort(key=lambda r: _STATUS_ORDER.get(r["status"], 3))
     rows.extend(trolley_rows)
 
-    zone_counts: dict[tuple[str, int | None], int] = {}
+    rack_counts: dict[tuple[str, int | None], int] = {}
     for c in cartons.values():
         if c.missing or c.sku != sku:
             continue
-        if c.location in trolleys or c.location not in config.ZONES:
+        if c.location in trolleys or c.location not in config.RACK_IDS:
             continue
         key = (c.location, c.level)
-        zone_counts[key] = zone_counts.get(key, 0) + 1
-    for (zone, level), qty in sorted(zone_counts.items()):
-        x_min, x_max = config.ZONES[zone]
+        rack_counts[key] = rack_counts.get(key, 0) + 1
+    for (rack, level), qty in sorted(rack_counts.items()):
+        r = racks.get(rack)
+        if r is not None:
+            x, y = r.x, r.y
+        else:
+            x, y = config.RACK_DEFAULTS.get(rack, (config.BOARD_W_CM / 2, config.BOARD_H_CM / 2))
         rows.append(
             {
-                "location": zone,
+                "location": rack,
                 "qty": qty,
-                "x": (x_min + x_max) / 2.0,
-                "y": config.BOARD_H_CM / 2.0,
-                "kind": "zone",
+                "x": x,
+                "y": y,
+                "kind": "rack",
                 "level": level,
             }
         )
