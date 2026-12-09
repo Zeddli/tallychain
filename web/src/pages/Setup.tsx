@@ -187,6 +187,13 @@ function SnapshotStage({
   onUp?: () => void;
   children?: React.ReactNode;
 }) {
+  // prefer the camera's own MJPEG stream: real, smooth video
+  const [live, setLive] = useState<string | null>(null);
+  useEffect(() => {
+    apiGet<{ url: string | null }>(`/calibration/source?cam=${cam}`)
+      .then((r) => setLive(r.url))
+      .catch(() => setLive(null));
+  }, [cam, imgOk === false]);
   return (
     <>
       {imgOk === false && (
@@ -198,14 +205,18 @@ function SnapshotStage({
       )}
       <div className="setup-stage" ref={stageRef} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp}>
         <img
-          src={`${API_BASE}/calibration/snapshot?cam=${cam}&t=${snapTs}`}
+          src={live ?? `${API_BASE}/calibration/snapshot?cam=${cam}&t=${snapTs}`}
+          draggable={false}
           alt={`${cam} camera snapshot`}
           onLoad={(e) => {
             const img = e.currentTarget;
             setNatural({ w: img.naturalWidth, h: img.naturalHeight });
             setImgOk(true);
           }}
-          onError={() => setImgOk(false)}
+          onError={() => {
+            if (live) setLive(null); // stream dropped: fall back to snapshots
+            else setImgOk(false);
+          }}
         />
         {children}
       </div>

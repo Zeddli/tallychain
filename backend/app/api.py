@@ -249,7 +249,9 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     # ---- table calibration (/setup page; the camera frames stay on the laptop) ----
 
     @app.post("/calibration/frame")
-    async def post_calibration_frame(request: Request, cam: str = "overhead") -> dict:
+    async def post_calibration_frame(
+        request: Request, cam: str = "overhead", src: str | None = None
+    ) -> dict:
         """Latest JPEG from a vision worker, kept in memory only."""
         if cam not in ("overhead", "rack"):
             raise HTTPException(status_code=422, detail="cam must be overhead or rack")
@@ -257,7 +259,16 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         if not body:
             raise HTTPException(status_code=422, detail="empty frame")
         request.app.state.frames[cam] = body
+        if src and src.startswith("http"):
+            if not hasattr(request.app.state, "sources"):
+                request.app.state.sources = {}
+            request.app.state.sources[cam] = src
         return {"ok": True}
+
+    @app.get("/calibration/source")
+    async def calibration_source(request: Request, cam: str = "overhead") -> dict:
+        """The camera's own live stream URL (for smooth video in /setup)."""
+        return {"url": getattr(request.app.state, "sources", {}).get(cam)}
 
     @app.get("/calibration/snapshot")
     async def calibration_snapshot(request: Request, cam: str = "overhead"):

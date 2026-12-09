@@ -304,7 +304,7 @@ def _post_frame(client, api: str, frame, cam: str, dry_run: bool) -> None:
     try:
         client.post(
             f"{api}/calibration/frame",
-            params={"cam": cam},
+            params={"cam": cam, "src": _post_frame.src},
             content=buf.tobytes(),
             headers={"Content-Type": "image/jpeg"},
         )
@@ -313,6 +313,7 @@ def _post_frame(client, api: str, frame, cam: str, dry_run: bool) -> None:
 
 
 _post_frame.last = 0.0
+_post_frame.src = None  # set in main() when the source is an http stream
 
 
 def main() -> None:
@@ -327,6 +328,8 @@ def main() -> None:
         source = int(args.source)
     else:
         source = args.source
+        if source.startswith("http"):
+            _post_frame.src = source
     run(source, args.api, mode=args.mode, dry_run=args.dry_run)
 
 
