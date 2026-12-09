@@ -197,7 +197,7 @@ def test_replenish_uses_hunyuan_when_key_is_set(monkeypatch):
     assert text == "Hunyuan says move the stock."  # trimmed, untouched content
     assert seen["url"].endswith("/chat/completions")
     assert seen["kw"]["headers"]["Authorization"] == "Bearer test-key"
-    assert seen["kw"]["timeout"] == explain.HUNYUAN_TIMEOUT_S == 15.0
+    assert seen["kw"]["timeout"] == explain.HUNYUAN_TIMEOUT_S == 25.0
     assert seen["kw"]["json"]["model"] == "hunyuan-turbos-latest"
 
 
@@ -242,3 +242,39 @@ def test_whatif_explain_source_follows_the_same_path(tmp_path, monkeypatch):
     with client:
         body = client.post("/whatif", json={}).json()
     assert body["source"] == "hunyuan"
+
+
+def test_openrouter_hy3_is_used_when_its_key_is_set(monkeypatch):
+    """OPENROUTER_API_KEY switches the explanation to Tencent Hunyuan via OpenRouter."""
+    from backend.app import explain
+
+    seen = {}
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Hy3 says move 1 MILO."}}]}
+
+    def fake_post(url, headers, json, timeout):
+        seen["url"], seen["model"] = url, json["model"]
+        return R()
+
+    monkeypatch.delenv("HUNYUAN_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(explain.httpx, "post", fake_post)
+    text, source = explain.explain_replenish(
+        "1 shortage", ["Move 1 x MILO-24"], [{"sku": "MILO-24", "rack": "RACK-A", "count": 2, "floor": 3}]
+    )
+    assert (text, source) == ("Hy3 says move 1 MILO.", "hunyuan")
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["model"] == "tencent/hy4-flash"
+
+
+def test_no_key_keeps_current_behaviour(monkeypatch):
+    from backend.app import explain
+
+    monkeypatch.delenv("HUNYUAN_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert explain._hunyuan_settings()["api_key"] == ""

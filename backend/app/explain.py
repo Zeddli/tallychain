@@ -17,7 +17,7 @@ import httpx
 
 from backend.app.models import StrategyPlan
 
-HUNYUAN_TIMEOUT_S = 15.0
+HUNYUAN_TIMEOUT_S = 25.0
 _HUNYUAN_SYSTEM = (
     "You are a concise warehouse operations assistant. Explain the given "
     "plan or result in 2-3 short sentences for a shop-floor dashboard. "
@@ -27,13 +27,25 @@ _HUNYUAN_SYSTEM = (
 
 
 def _hunyuan_settings() -> dict:
-    return {
-        "api_key": os.environ.get("HUNYUAN_API_KEY", ""),
-        "base_url": os.environ.get(
-            "HUNYUAN_BASE_URL", "https://api.hunyuan.cloud.tencent.com/v1"
-        ).rstrip("/"),
-        "model": os.environ.get("HUNYUAN_MODEL", "hunyuan-turbos-latest"),
-    }
+    """Tencent Hunyuan endpoint. Either Tencent Cloud (HUNYUAN_API_KEY) or
+    Tencent Hunyuan through OpenRouter (OPENROUTER_API_KEY,
+    model tencent/hy4-flash, override with OPENROUTER_MODEL). Both are OpenAI-compatible. With no key
+    set this returns an empty key and nothing is called."""
+    if os.environ.get("HUNYUAN_API_KEY"):
+        return {
+            "api_key": os.environ["HUNYUAN_API_KEY"],
+            "base_url": os.environ.get(
+                "HUNYUAN_BASE_URL", "https://api.hunyuan.cloud.tencent.com/v1"
+            ).rstrip("/"),
+            "model": os.environ.get("HUNYUAN_MODEL", "hunyuan-turbos-latest"),
+        }
+    if os.environ.get("OPENROUTER_API_KEY"):
+        return {
+            "api_key": os.environ["OPENROUTER_API_KEY"],
+            "base_url": "https://openrouter.ai/api/v1",
+            "model": os.environ.get("OPENROUTER_MODEL", "tencent/hy4-flash"),
+        }
+    return {"api_key": "", "base_url": "", "model": ""}
 
 
 def _hunyuan_chat(prompt: str) -> str | None:
