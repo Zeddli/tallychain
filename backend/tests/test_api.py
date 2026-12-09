@@ -205,6 +205,36 @@ def test_whatif_more_trolleys_never_worse_wait(tmp_path):
     assert more["after"]["avg_wait_s"] <= base["after"]["avg_wait_s"]
 
 
+def test_whatif_returns_timelines(tmp_path):
+    """POST /whatif also returns replay timelines for both runs, backward
+    compatible with the existing metric fields."""
+    client, store = make_client(tmp_path)
+    with client:
+        r = client.post("/whatif", json={"shift_minutes": 60})
+        assert r.status_code == 200
+        body = r.json()
+    for key in ("before_params", "after_params", "before", "after", "deltas", "explain"):
+        assert key in body  # the existing fields are untouched
+    live_rack_ids = set(store.racks.keys())
+    for tl_key, metrics_key in (("timeline_before", "before"), ("timeline_after", "after")):
+        tl = body[tl_key]
+        assert tl["shift_minutes"] == 60
+        assert len(tl["samples"]) <= 121
+        assert tl["samples"][0]["t_s"] == 0
+        assert tl["racks"] and {"id", "x", "y", "w", "h"} <= set(tl["racks"][0])
+        assert {r["id"] for r in tl["racks"]} == live_rack_ids
+        final = tl["samples"][-1]
+        # the replay counters converge on the run's real metrics
+        assert final["counters"]["stockouts"] == body[metrics_key]["stockouts"]
+        assert final["counters"]["avg_wait_s"] == body[metrics_key]["avg_wait_s"]
+        for sample in tl["samples"]:
+            for tr in sample["trolleys"]:
+                assert tr["state"] in ("idle", "to_rack", "loaded", "returning")
+            for e in sample["events"]:
+                assert e["kind"] in ("pick", "replenish", "stockout", "missed_detection")
+                assert e["rack"] in live_rack_ids
+
+
 def test_floor_from_worker_exposed_in_state(tmp_path):
     """The store starts on layout 0 (backend/app/layouts.py): the floor size
     comes from the layout; POST /floor can still override it manually; /state

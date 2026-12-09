@@ -34,7 +34,8 @@ from sim.simulator import (
     DEFAULT_SHIFT_MINUTES,
     WHATIF_METRIC_KEYS,
     WhatIfParams,
-    simulate,
+    proposed_placement,
+    simulate_with_timeline,
 )
 from vision.worker import tuned_params as _tuned_aruco_params
 
@@ -786,7 +787,10 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     async def whatif(request: Request, body: dict) -> dict:
         """Task 9b: run the headless simulator twice — once with the current
         settings, once with the body's parameters — and return both runs'
-        metrics with deltas plus a plain-language explanation."""
+        metrics with deltas plus a plain-language explanation. Each run also
+        carries a replay timeline (trolley positions in this floor's
+        coordinates, per-rack stock and the window's events, sampled every
+        30 simulated seconds) so the page can play the shift back."""
         store = request.app.state.store
         before_params = WhatIfParams(
             trolleys=len(store.trolleys) or 3,
@@ -797,8 +801,25 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             shift_minutes=DEFAULT_SHIFT_MINUTES,
         )
         after_params = _parse_whatif_params(body)
-        before = simulate(before_params)
-        after = simulate(after_params)
+        # the "before" replay uses the live floor's racks and trolley homes;
+        # the "after" replay follows the active layout's pattern, exactly
+        # like the page's proposed-floor drawing
+        before_placement = None
+        if store.racks and store.trolleys:
+            before_placement = {
+                "racks": store.racks_payload(),
+                "trolley_homes": {t.id: (t.x, t.y) for t in store.trolleys.values()},
+            }
+        layout_name = store.layout_payload().get("name", "side")
+        after_placement = proposed_placement(
+            store.floor["w"],
+            store.floor["h"],
+            "aisle" if layout_name == "aisle" else "side",
+            after_params.racks,
+            after_params.trolleys,
+        )
+        before, timeline_before = simulate_with_timeline(before_params, placement=before_placement)
+        after, timeline_after = simulate_with_timeline(after_params, placement=after_placement)
         deltas = {k: round(after[k] - before[k], 1) for k in WHATIF_METRIC_KEYS}
         explanation, source = await asyncio.to_thread(
             explain.explain_whatif, asdict(before_params), asdict(after_params), before, after
@@ -811,5 +832,7 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             "deltas": deltas,
             "explain": explanation,
             "source": source,
+            "timeline_before": timeline_before,
+            "timeline_after": timeline_after,
         }
 

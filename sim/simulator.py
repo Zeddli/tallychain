@@ -30,6 +30,7 @@ accident and the only move events are the scripted loads.
 
 import argparse
 import heapq
+import math
 import random
 import time
 from dataclasses import asdict, dataclass
@@ -258,18 +259,137 @@ class WhatIfParams:
 
 def simulate(p: WhatIfParams, seed: int = WHATIF_SEED) -> dict:
     """Run the model headless; returns the metrics dict for POST /whatif."""
+    return simulate_with_timeline(p, seed)[0]
+
+
+# ---- timeline replay: the same model, recorded -------------------------
+#
+# The /whatif page plays the shift back side by side, so the simulation can
+# also return a compact timeline: a snapshot every 30 simulated seconds
+# (capped, so longer shifts stretch the interval) with each trolley's
+# position in the floor-plan coordinates of the page's rack layout, the
+# per-rack stock, the events that happened in the window and cumulative
+# counters. Positions follow `placement` (or the page's proposed layout)
+# so the replay lines up with the floor plan the user sees.
+
+SAMPLE_EVERY_S = 30.0
+MAX_TIMELINE_SAMPLES = 121  # 0..120 snapshots: a 60-minute shift at 30 s
+SIM_SKU = "MILO-24"  # the pick-face SKU the model tracks
+# Every trip has the same shape: drive to the rack, load there, drive back.
+TRIP_TO_FRACTION = 0.4
+TRIP_AT_FRACTION = 0.7
+
+
+def proposed_placement(
+    floor_w: float, floor_h: float, pattern: str, n_racks: int, n_trolleys: int
+) -> dict:
+    """Rack and trolley-home coordinates for a proposed floor, mirroring the
+    what-if page's proposeLayout (web/src/pages/WhatIf.tsx): extra racks
+    follow the active layout's pattern (a side-by-side row against the back
+    edge, or back and front rows with an aisle between them) and trolleys
+    park evenly spaced in the open lane."""
+    rack_w, rack_d, margin = 14.0, 7.0, 2.0
+    n_racks = max(1, n_racks)
+    n_trolleys = max(1, n_trolleys)
+
+    def rack_id(i: int) -> str:
+        return f"RACK-{chr(65 + i % 26)}"
+
+    racks = []
+    if pattern == "aisle":
+        back = math.ceil(n_racks / 2)
+        front = n_racks - back
+        for i in range(back):
+            x = floor_w * 0.3 if back == 1 else floor_w * (0.15 + (0.7 * i) / (back - 1))
+            racks.append(
+                {"id": rack_id(i), "x": x, "y": rack_d / 2 + margin, "w": rack_w, "h": rack_d, "levels": 4}
+            )
+        for i in range(front):
+            x = floor_w * 0.7 if front == 1 else floor_w * (0.3 + (0.4 * i) / (front - 1))
+            racks.append(
+                {
+                    "id": rack_id(back + i),
+                    "x": x,
+                    "y": floor_h - rack_d / 2 - margin,
+                    "w": rack_w,
+                    "h": rack_d,
+                    "levels": 4,
+                }
+            )
+    else:  # "side": one row against the back edge
+        total = n_racks * rack_w
+        x = floor_w / 2 - total / 2 + rack_w / 2
+        for i in range(n_racks):
+            racks.append(
+                {"id": rack_id(i), "x": x, "y": rack_d / 2 + margin, "w": rack_w, "h": rack_d, "levels": 4}
+            )
+            x += rack_w
+    lane_y = floor_h / 2 if pattern == "aisle" else rack_d + 8
+    homes = {
+        f"T{i + 1}": (floor_w * ((i + 1) / (n_trolleys + 1)), lane_y)
+        for i in range(n_trolleys)
+    }
+    return {"racks": racks, "trolley_homes": homes}
+
+
+def simulate_with_timeline(
+    p: WhatIfParams, seed: int = WHATIF_SEED, placement: dict | None = None
+) -> tuple[dict, dict]:
+    """Run the same model as simulate() and also record a replay timeline.
+
+    Returns (metrics, timeline). The metrics dict is identical to simulate()'s
+    for the same seed. The timeline holds up to MAX_TIMELINE_SAMPLES snapshots
+    with trolley positions in the floor coordinates of `placement`
+    ({"racks": [...], "trolley_homes": {"T1": (x, y), ...}}); without one, the
+    page's default proposed layout is used. Deterministic for a given seed and
+    placement.
+    """
     rng = random.Random(seed)
     coverage = min(1.0, p.cameras * DETECTION_COVERAGE_PER_CAMERA)
     horizon = float(max(1, p.shift_minutes))
     rate = max(0.0, float(p.demand_per_hour)) / 60.0
 
-    stock = max(1, p.racks) * PICK_FACE_PER_RACK
-    free_at = [0.0] * max(1, p.trolleys)  # trolley i is busy until free_at[i]
+    place = placement or proposed_placement(
+        layouts.FLOOR_W_CM, layouts.FLOOR_H_CM, "side", max(1, p.racks), max(1, p.trolleys)
+    )
+    racks = [
+        {
+            "id": r["id"],
+            "x": float(r["x"]),
+            "y": float(r["y"]),
+            "w": float(r["w"]),
+            "h": float(r["h"]),
+            "levels": int(r.get("levels", 4)),
+        }
+        for r in place["racks"]
+    ]
+    rack_ids = [r["id"] for r in racks]
+    rack_pos = {r["id"]: (r["x"], r["y"]) for r in racks}
+    homes_in = place["trolley_homes"]
+
+    def _tid_key(tid: str) -> int:
+        return int(tid[1:]) if tid[1:].isdigit() else 0
+
+    n_t = max(1, p.trolleys)
+    trolley_ids = sorted(homes_in, key=_tid_key)[:n_t]
+    while len(trolley_ids) < n_t:
+        trolley_ids.append(f"T{len(trolley_ids) + 1}")
+    homes: list[tuple[float, float]] = []
+    for tid in trolley_ids:
+        h = homes_in.get(tid)
+        homes.append((float(h[0]), float(h[1])) if h else (0.0, 0.0))
+
+    stock = len(rack_ids) * PICK_FACE_PER_RACK
+    per_rack = {rid: PICK_FACE_PER_RACK for rid in rack_ids}
+    free_at = [0.0] * n_t  # trolley i is busy until free_at[i]
+    trips: list[list[tuple[float, float, float, float]]] = [[] for _ in range(n_t)]
+    # each trip: (start_min, end_min, rack_x, rack_y)
+    # (t, kind, rack, wait_min contributed, per-rack stock delta)
+    tl_events: list[tuple[float, str, str, float, int]] = []
     stockouts = 0
     wait_min = 0.0
     picks = 0
     busy_min = 0.0
-    events_seen = 0
     missed = 0
     replenishments = 0
 
@@ -283,46 +403,135 @@ def simulate(p: WhatIfParams, seed: int = WHATIF_SEED) -> dict:
         t += rng.expovariate(rate) if rate > 0 else float("inf")
     replenish_in_flight = False
 
-    def take_trolley(when: float, trip_min: float) -> float:
-        """Reserve the first free trolley; returns (start, busy added)."""
-        i = min(range(len(free_at)), key=lambda i: free_at[i])
+    def _least_rack() -> str:
+        """The emptiest rack: replenishment tops it up."""
+        return min(rack_ids, key=lambda rid: per_rack[rid])
+
+    def _pick_rack() -> str:
+        """The emptiest rack that still holds cartons (any rack once the
+        whole pick face is empty): picks drain racks one by one."""
+        non_empty = [rid for rid in rack_ids if per_rack[rid] > 0]
+        if not non_empty:
+            return rack_ids[0]
+        return min(non_empty, key=lambda rid: per_rack[rid])
+
+    def take_trolley(when: float, trip_min: float) -> tuple[int, float]:
+        """Reserve the first free trolley; returns (trolley index, start)."""
+        i = min(range(n_t), key=lambda i: free_at[i])
         start = max(when, free_at[i])
         free_at[i] = start + trip_min
-        return start
+        return i, start
 
     while events:
         now, _, kind = heapq.heappop(events)
         if kind == "replenish-done":
             replenish_in_flight = False
             stock += REPLENISH_BATCH
+            per_rack[refill] += REPLENISH_BATCH
             replenishments += 1
+            tl_events.append((now, "replenish", refill, 0.0, REPLENISH_BATCH))
             continue
         # a pick
         picks += 1
-        events_seen += 1
+        target = _pick_rack()
         if rng.random() > coverage:
             missed += 1
+            tl_events.append((now, "missed_detection", target, 0.0, 0))
         if stock <= 0:
             stockouts += 1  # the picker finds the pick face empty
-        start = take_trolley(now, config.SIM_MOVE_MIN)
+            tl_events.append((now, "stockout", target, 0.0, 0))
+        ti, start = take_trolley(now, config.SIM_MOVE_MIN)
         wait_min += start - now
         busy_min += config.SIM_MOVE_MIN
+        rx, ry = rack_pos[target]
+        trips[ti].append((start, start + config.SIM_MOVE_MIN, rx, ry))
         if stock > 0:
             stock -= 1
+            per_rack[target] -= 1
+            tl_events.append((now, "pick", target, start - now, -1))
         # the pick face hit the reserve floor: send one replenishment trip
         if stock <= max(0, p.reserve_floor) and not replenish_in_flight:
             replenish_in_flight = True
-            take_trolley(now, config.SIM_FETCH_MIN)
+            refill = _least_rack()
+            ti, rstart = take_trolley(now, config.SIM_FETCH_MIN)
             busy_min += config.SIM_FETCH_MIN
+            rx, ry = rack_pos[refill]
+            trips[ti].append((rstart, rstart + config.SIM_FETCH_MIN, rx, ry))
             heapq.heappush(events, (now + config.SIM_FETCH_MIN, seq, "replenish-done"))
             seq += 1
+
+    # ---- replay timeline ----------------------------------------------
+
+    def _trolley_at(ti: int, t_min: float) -> tuple[float, float, str]:
+        """Position and state of trolley ti at minute t_min: it drives from
+        its home to the rack, loads there, then returns home."""
+        for start, end, rx, ry in trips[ti]:
+            if start <= t_min < end:
+                u = (t_min - start) / (end - start)
+                hx, hy = homes[ti]
+                if u < TRIP_TO_FRACTION:
+                    f = u / TRIP_TO_FRACTION
+                    return hx + (rx - hx) * f, hy + (ry - hy) * f, "to_rack"
+                if u < TRIP_AT_FRACTION:
+                    return rx, ry, "loaded"
+                f = (u - TRIP_AT_FRACTION) / (1 - TRIP_AT_FRACTION)
+                return rx + (hx - rx) * f, ry + (hy - ry) * f, "returning"
+        hx, hy = homes[ti]
+        return hx, hy, "idle"
+
+    shift_s = horizon * 60.0
+    n_samples = min(MAX_TIMELINE_SAMPLES, int(shift_s / SAMPLE_EVERY_S) + 1)
+    interval = shift_s / (n_samples - 1) if n_samples > 1 else SAMPLE_EVERY_S
+
+    samples = []
+    replay = {rid: PICK_FACE_PER_RACK for rid in rack_ids}
+    ev_i = 0
+    win_start = 0
+    c_picks = 0
+    c_stockouts = 0
+    c_wait = 0.0
+    for k in range(n_samples):
+        t_k = k * interval
+        trolleys = []
+        busy = 0
+        for ti, tid in enumerate(trolley_ids):
+            x, y, state = _trolley_at(ti, t_k / 60.0)
+            if state != "idle":
+                busy += 1
+            trolleys.append({"id": tid, "x": round(x, 1), "y": round(y, 1), "state": state})
+        while ev_i < len(tl_events) and tl_events[ev_i][0] <= t_k / 60.0 + 1e-9:
+            _et, ekind, erack, ewait, edelta = tl_events[ev_i]
+            if edelta:
+                replay[erack] += edelta
+            if ekind == "pick":
+                c_picks += 1
+                c_wait += ewait
+            elif ekind == "stockout":
+                c_stockouts += 1
+            ev_i += 1
+        window = tl_events[win_start:ev_i]
+        win_start = ev_i
+        samples.append(
+            {
+                "t_s": round(t_k, 1),
+                "trolleys": trolleys,
+                "stock": {rid: {SIM_SKU: replay[rid]} for rid in rack_ids},
+                "events": [{"kind": kind, "rack": rack, "sku": SIM_SKU} for (_t, kind, rack, _w, _d) in window],
+                "counters": {
+                    "picks": c_picks,
+                    "stockouts": c_stockouts,
+                    "avg_wait_s": round((c_wait / c_picks) * 60.0, 1) if c_picks else 0.0,
+                    "busy_pct": round(busy / n_t * 100.0, 1),
+                },
+            }
+        )
 
     # trips that start near the shift's end run past it; a trolley is never
     # more than fully utilised, so clamp
     utilisation = min(
         100.0, busy_min / (max(1, p.trolleys) * horizon) * 100.0
     )
-    return {
+    metrics = {
         "stockouts": stockouts,
         "avg_wait_s": round((wait_min / picks) * 60.0, 1) if picks else 0.0,
         "trolley_utilisation_pct": round(utilisation, 1),
@@ -330,6 +539,14 @@ def simulate(p: WhatIfParams, seed: int = WHATIF_SEED) -> dict:
         "missed_detections": missed,
         "detection_coverage": round(coverage, 2),
     }
+    timeline = {
+        "shift_minutes": p.shift_minutes,
+        "sample_every_s": round(interval, 1),
+        "sku": SIM_SKU,
+        "racks": racks,
+        "samples": samples,
+    }
+    return metrics, timeline
 
 
 WHATIF_METRIC_KEYS = (
