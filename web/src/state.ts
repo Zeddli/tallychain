@@ -8,6 +8,7 @@ import { WS_URL } from "./api";
 import type {
   Alert,
   Carton,
+  FeedState,
   ForecastEntry,
   Rack,
   Snapshot,
@@ -40,6 +41,8 @@ class TallyStore {
   planState: PlanState | null = null;
   forecast: ForecastEntry[] = [];
   moves: MoveEntry[] = [];
+  // camera feed health from the 1 Hz {"type": "feed"} message
+  feed: FeedState | null = null;
 
   private listeners = new Set<() => void>();
   private ws: WebSocket | null = null;
@@ -158,6 +161,9 @@ class TallyStore {
         break;
       case "forecast":
         this.forecast = msg.data;
+        break;
+      case "feed":
+        this.feed = msg.data;
         break;
       case "task":
         this.data = {

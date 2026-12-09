@@ -2,10 +2,10 @@
    Reading order: status strip → top card of "Needs you now" → the map, where
    the top card's subject is already highlighted. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "lucide-react";
-import FloorMap from "../map/FloorMap";
-import { boardCentre, project } from "../map/projection";
+/* the three.js chunk (three + react-three-fiber + drei) loads on demand */
+const Map3D = lazy(() => import("../map/Map3D"));
 import { apiGet } from "../api";
 import AlertList from "../panels/AlertList";
 import RackPanel from "../panels/RackPanel";
@@ -122,13 +122,15 @@ export default function Dashboard() {
     return byRack;
   }, [tally.forecast]);
 
-  // Dashed route from the board centre to the first search result (design 3.6).
+  // Dashed route from the board centre to the first search result (design 3.6),
+  // in board cm (the 3D map does its own projection).
   const searchRoute = useMemo(() => {
     if (searchRows === null || searchRows.length === 0) return null;
     const first = searchRows[0];
-    const from = project(boardCentre().x, boardCentre().y, 1);
-    const to = project(first.x, first.y, 1);
-    return { from, to };
+    return {
+      from: { x: 60, y: 37.5 },
+      to: { x: first.x, y: first.y },
+    };
   }, [searchRows]);
 
   function openSearch(sku: string) {
@@ -150,6 +152,13 @@ export default function Dashboard() {
   const paused = tally.status === "paused";
   const connecting = tally.status !== "live";
 
+  // Camera feed health (backend {"type": "feed"} per tick): no observation
+  // for > LAST_SEEN_AMBER_S (10 s) means the camera stopped, not the socket.
+  const feedPaused =
+    tally.status === "live" &&
+    tally.feed !== null &&
+    (tally.feed.cctv_age_s === null || tally.feed.cctv_age_s > 10);
+
   return (
     <div className="dashboard">
       <header className="topbar">
@@ -165,7 +174,13 @@ export default function Dashboard() {
         </nav>
         <SearchBar skus={skus} onSelectSku={openSearch} />
         <div className="topbar-conn">
-          {tally.status === "live" && tally.lastUpdateMs !== null && (
+          {tally.status === "live" && tally.lastUpdateMs !== null && feedPaused && (
+            <>
+              <span className="conn-dot paused" aria-hidden="true" />
+              Camera feed paused
+            </>
+          )}
+          {tally.status === "live" && tally.lastUpdateMs !== null && !feedPaused && (
             <>
               <span className="conn-dot" aria-hidden="true" />
               Live {((nowMs - tally.lastUpdateMs) / 1000).toFixed(1)}s
@@ -208,21 +223,23 @@ export default function Dashboard() {
 
       <div className="main">
         <div className="map-wrap">
-          <FloorMap
-            trolleys={trolleys}
-            cartons={cartons}
-            alerts={alerts}
-            tasks={tasks}
-            racks={racks}
-            paused={paused}
-            nowMs={nowMs}
-            forecastByRack={forecastByRack}
-            selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
-            highlightIds={highlightIds}
-            extraRoute={searchRoute}
-            onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
-            onSelectRack={(name) => setDrawer({ kind: "rack", name })}
-          />
+          <Suspense fallback={<div className="map-loading">Loading 3D map…</div>}>
+            <Map3D
+              trolleys={trolleys}
+              cartons={cartons}
+              alerts={alerts}
+              tasks={tasks}
+              racks={racks}
+              paused={paused}
+              nowMs={nowMs}
+              forecastByRack={forecastByRack}
+              selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
+              highlightIds={highlightIds}
+              extraRoute={searchRoute}
+              onSelectTrolley={(id) => setDrawer({ kind: "trolley", id })}
+              onSelectRack={(name) => setDrawer({ kind: "rack", name })}
+            />
+          </Suspense>
         </div>
 
         <aside className="right-col" aria-label="Needs you now">

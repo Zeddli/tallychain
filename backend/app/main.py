@@ -181,7 +181,17 @@ def plan_strategy(store: Store, now: float) -> list[dict]:
     return messages
 
 
+def feed_state(store: Store, now: float) -> list[dict]:
+    """Per-tick feed health for the dashboard ("Camera feed paused" chip):
+    seconds since the cctv source last posted an observation, or null when it
+    has never posted."""
+    last = store.last_obs_ts.get("cctv")
+    age = None if last is None else max(0.0, now - last)
+    return [{"type": "feed", "data": {"cctv_age_s": age}}]
+
+
 TICK_STEPS = [
+    feed_state,
     tick_trolleys,
     detect_missing,
     detect_runout,

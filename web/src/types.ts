@@ -107,4 +107,11 @@ export type WsMessage =
   | { type: "alert_clear"; id: string }
   | { type: "forecast"; data: ForecastEntry[] }
   | { type: "task"; data: Task }
-  | { type: "strategy"; data: StrategyPlan };
+  | { type: "strategy"; data: StrategyPlan }
+  /* {"type": "feed"} every tick: seconds since the cctv camera last posted
+     (null = never). > LAST_SEEN_AMBER_S (10) means "Camera feed paused". */
+  | { type: "feed"; data: FeedState };
+
+export interface FeedState {
+  cctv_age_s: number | null;
+}

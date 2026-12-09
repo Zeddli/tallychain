@@ -538,6 +538,103 @@ body,
   }
 }
 
+/* ---- 3D map overlays ---- */
+
+.map3d {
+  position: absolute;
+  inset: 0;
+}
+.map-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  font-size: var(--t-body-size);
+}
+.map3d-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+  z-index: 10;
+}
+.map3d-controls button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--r);
+  font: inherit;
+  font-size: var(--t-small-size);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.map3d-controls button:hover {
+  background: var(--surface-sunk);
+}
+.map3d-controls button.active {
+  background: var(--primary-tint);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+/* floating 3D labels never catch the pointer (orbit/pan must work through them) */
+.map3d-label,
+.map3d-tag,
+.map3d-task-label,
+.map3d-missing-label {
+  pointer-events: none;
+  white-space: nowrap;
+}
+.map3d-label {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 2px 10px;
+  font-size: var(--t-small-size);
+  font-weight: 600;
+  color: var(--ink);
+}
+.map3d-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-small-size);
+}
+.map3d-tag strong {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 2px 8px;
+  font-weight: 700;
+}
+.map3d-task-label,
+.map3d-missing-label {
+  background: var(--surface);
+  border-radius: var(--r-pill);
+  padding: 2px 10px;
+  font-size: var(--t-small-size);
+  font-weight: 600;
+}
+.map3d-task-label {
+  color: var(--primary);
+  border: 1px solid var(--primary);
+}
+.map3d-missing-label {
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+.map3d-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  display: inline-block;
+}
+
 /* ---- motion ---- */
 
 @media (prefers-reduced-motion: reduce) {
