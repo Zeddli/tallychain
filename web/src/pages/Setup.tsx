@@ -75,6 +75,12 @@ export default function Setup() {
     refresh();
   }, [refresh]);
 
+  // live view: pull a fresh frame every second (no manual refresh needed)
+  useEffect(() => {
+    const t = window.setInterval(() => setSnapTs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
   useEffect(() => {
     if (toast === null) return;
     const t = window.setTimeout(() => setToast(null), 2500);
