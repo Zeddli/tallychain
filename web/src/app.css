@@ -982,3 +982,68 @@ body,
   color: var(--ink);
 }
 
+/* ---- /whatif: what-if simulator (Task 9b) ---- */
+
+.whatif-body {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.whatif-params {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.whatif-param {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.whatif-param label {
+  font-size: var(--t-label-size);
+  color: var(--ink-muted);
+}
+
+.whatif-param input {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.whatif-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.whatif-table th,
+.whatif-table td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.whatif-table th {
+  font-size: var(--t-label-size);
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.whatif-delta-better {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.whatif-delta-worse {
+  color: var(--danger);
+  font-weight: 600;
+}
+

@@ -11,6 +11,7 @@ from backend.app import calibration, config
 from backend.app.main import create_app, tick
 from backend.app.models import Observation
 from backend.app.store import Store
+from sim.simulator import WhatIfParams, simulate
 
 
 def make_client(tmp_path):
@@ -226,3 +227,21 @@ def test_floor_regenerate_uses_markers_when_scale_missing(tmp_path, monkeypatch)
         # JPEG + corner refinement make the measured scale a little noisy
         assert abs(body["floor"]["w"] - 15.0) < 0.5
         assert abs(body["floor"]["h"] - 10.0) < 0.5
+
+
+# ---- what-if simulator ----
+
+
+def test_simulate_is_deterministic_and_sane():
+    p = WhatIfParams(trolleys=2, racks=2, cameras=1, demand_per_hour=30, reserve_floor=2, shift_minutes=60)
+    a = simulate(p)
+    b = simulate(p)
+    assert a == b
+    assert a["stockouts"] >= 0
+    assert a["avg_wait_s"] >= 0.0
+    assert 0.0 <= a["trolley_utilisation_pct"] <= 100.0
+    assert a["detection_coverage"] == 0.5
+    # more cameras -> fewer missed detections
+    more = simulate(WhatIfParams(cameras=4, shift_minutes=60))
+    assert more["detection_coverage"] == 1.0
+    assert more["missed_detections"] == 0

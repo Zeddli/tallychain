@@ -3,7 +3,7 @@
 Wired routes: /observations, /handovers, /scan, /scan/photo, /floor,
 /floor/regenerate, /trolleys/{id}/button, /scale, /trolleys/{id}/task,
 /tasks (check), /tasks/{id}/accept|done|cancel, /waves, /state, /search,
-/strategy, /strategy/apply, /ws. POST /whatif returns 501 until Task 9b.
+/strategy, /strategy/apply, /whatif (Task 9b), /ws.
 """
 
 import asyncio
@@ -28,6 +28,13 @@ from fastapi import (
 from backend.app import calibration, explain, search
 from backend.app import config
 from backend.app.models import Alert, CartonState, Observation, PickWave, Task
+from sim.simulator import (
+    DEFAULT_DEMAND_PER_HOUR,
+    DEFAULT_SHIFT_MINUTES,
+    WHATIF_METRIC_KEYS,
+    WhatIfParams,
+    simulate,
+)
 from vision import scale as vision_scale
 from vision.worker import tuned_params as _tuned_aruco_params
 
@@ -108,6 +115,31 @@ def _decode_carton_ids(png_bytes: bytes) -> list[int]:
             for i in ids.flatten()
             if config.CARTON_ID_LO <= int(i) <= config.CARTON_ID_HI
         }
+    )
+
+
+def _parse_whatif_params(body: dict) -> WhatIfParams:
+    """Validate the /whatif body into WhatIfParams (422 on anything off)."""
+
+    def _int(name: str, lo: int, hi: int, default: int) -> int:
+        v = body.get(name, default)
+        if isinstance(v, bool):
+            raise HTTPException(status_code=422, detail=f"{name} must be an integer")
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        if not isinstance(v, int):
+            raise HTTPException(status_code=422, detail=f"{name} must be an integer")
+        if not lo <= v <= hi:
+            raise HTTPException(status_code=422, detail=f"{name} must be {lo}-{hi}")
+        return v
+
+    return WhatIfParams(
+        trolleys=_int("trolleys", 1, 6, 3),
+        racks=_int("racks", 1, 4, 2),
+        cameras=_int("cameras", 1, 4, 1),  # table setup: a single overhead phone
+        demand_per_hour=_int("demand_per_hour", 0, 1000, DEFAULT_DEMAND_PER_HOUR),
+        reserve_floor=_int("reserve_floor", 0, 1000, config.RESERVE_FLOOR),
+        shift_minutes=_int("shift_minutes", 1, 480, DEFAULT_SHIFT_MINUTES),
     )
 
 
@@ -618,6 +650,32 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         return {"ok": True}
 
     @app.post("/whatif")
-    async def whatif(body: dict) -> dict:
-        raise HTTPException(status_code=501, detail="what-if arrives with Task 9b")
+    async def whatif(request: Request, body: dict) -> dict:
+        """Task 9b: run the headless simulator twice — once with the current
+        settings, once with the body's parameters — and return both runs'
+        metrics with deltas plus a plain-language explanation."""
+        store = request.app.state.store
+        before_params = WhatIfParams(
+            trolleys=len(store.trolleys) or 3,
+            racks=len(store.racks) or len(config.RACK_IDS),
+            cameras=1,
+            demand_per_hour=DEFAULT_DEMAND_PER_HOUR,
+            reserve_floor=config.RESERVE_FLOOR,
+            shift_minutes=DEFAULT_SHIFT_MINUTES,
+        )
+        after_params = _parse_whatif_params(body)
+        before = simulate(before_params)
+        after = simulate(after_params)
+        deltas = {k: round(after[k] - before[k], 1) for k in WHATIF_METRIC_KEYS}
+        explanation = explain.explain_whatif(
+            asdict(before_params), asdict(after_params), before, after
+        )
+        return {
+            "before_params": asdict(before_params),
+            "after_params": asdict(after_params),
+            "before": before,
+            "after": after,
+            "deltas": deltas,
+            "explain": explanation,
+        }
 

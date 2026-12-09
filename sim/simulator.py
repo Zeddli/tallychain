@@ -28,8 +28,10 @@ accident and the only move events are the scripted loads.
 """
 
 import argparse
+import heapq
+import random
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 import httpx
 
@@ -207,6 +209,119 @@ def main() -> None:
     parser.add_argument("--api", default="http://localhost:8000")
     args = parser.parse_args()
     run(args.api, args.scenario)
+
+
+# ---- what-if simulation (Task 9b): headless, fast, no sleeping ----
+#
+# The same story the scripted demo tells, compressed into a discrete-event
+# model: picks arrive (Poisson), each pick needs a free trolley for a round
+# trip, the pick face drains and a replenishment trip refills it when it
+# hits the reserve floor. Fewer cameras = lower detection coverage
+# (min(1, cameras * 0.5)) so some picks/replenishments are "missed".
+# Deterministic: a fixed seed, so the same parameters give the same metrics.
+
+PICK_FACE_PER_RACK = 24  # cartons a rack holds on its pick face
+REPLENISH_BATCH = 12  # cartons moved per replenishment trip
+DEFAULT_DEMAND_PER_HOUR = 30
+DEFAULT_SHIFT_MINUTES = 60
+DEFAULT_CAMERAS = 1  # the table setup: one overhead phone
+DETECTION_COVERAGE_PER_CAMERA = 0.5
+WHATIF_SEED = 20261209
+
+
+@dataclass
+class WhatIfParams:
+    trolleys: int = 3
+    racks: int = 2
+    cameras: int = DEFAULT_CAMERAS
+    demand_per_hour: int = DEFAULT_DEMAND_PER_HOUR
+    reserve_floor: int = 2
+    shift_minutes: int = DEFAULT_SHIFT_MINUTES
+
+
+def simulate(p: WhatIfParams, seed: int = WHATIF_SEED) -> dict:
+    """Run the model headless; returns the metrics dict for POST /whatif."""
+    rng = random.Random(seed)
+    coverage = min(1.0, p.cameras * DETECTION_COVERAGE_PER_CAMERA)
+    horizon = float(max(1, p.shift_minutes))
+    rate = max(0.0, float(p.demand_per_hour)) / 60.0
+
+    stock = max(1, p.racks) * PICK_FACE_PER_RACK
+    free_at = [0.0] * max(1, p.trolleys)  # trolley i is busy until free_at[i]
+    stockouts = 0
+    wait_min = 0.0
+    picks = 0
+    busy_min = 0.0
+    events_seen = 0
+    missed = 0
+    replenishments = 0
+
+    # (time, seq, kind); seq keeps the heap stable for equal times
+    events: list[tuple[float, int, str]] = []
+    seq = 0
+    t = rng.expovariate(rate) if rate > 0 else float("inf")
+    while t <= horizon:
+        heapq.heappush(events, (t, seq, "pick"))
+        seq += 1
+        t += rng.expovariate(rate) if rate > 0 else float("inf")
+    replenish_in_flight = False
+
+    def take_trolley(when: float, trip_min: float) -> float:
+        """Reserve the first free trolley; returns (start, busy added)."""
+        i = min(range(len(free_at)), key=lambda i: free_at[i])
+        start = max(when, free_at[i])
+        free_at[i] = start + trip_min
+        return start
+
+    while events:
+        now, _, kind = heapq.heappop(events)
+        if kind == "replenish-done":
+            replenish_in_flight = False
+            stock += REPLENISH_BATCH
+            replenishments += 1
+            continue
+        # a pick
+        picks += 1
+        events_seen += 1
+        if rng.random() > coverage:
+            missed += 1
+        if stock <= 0:
+            stockouts += 1  # the picker finds the pick face empty
+        start = take_trolley(now, config.SIM_MOVE_MIN)
+        wait_min += start - now
+        busy_min += config.SIM_MOVE_MIN
+        if stock > 0:
+            stock -= 1
+        # the pick face hit the reserve floor: send one replenishment trip
+        if stock <= max(0, p.reserve_floor) and not replenish_in_flight:
+            replenish_in_flight = True
+            take_trolley(now, config.SIM_FETCH_MIN)
+            busy_min += config.SIM_FETCH_MIN
+            heapq.heappush(events, (now + config.SIM_FETCH_MIN, seq, "replenish-done"))
+            seq += 1
+
+    # trips that start near the shift's end run past it; a trolley is never
+    # more than fully utilised, so clamp
+    utilisation = min(
+        100.0, busy_min / (max(1, p.trolleys) * horizon) * 100.0
+    )
+    return {
+        "stockouts": stockouts,
+        "avg_wait_s": round((wait_min / picks) * 60.0, 1) if picks else 0.0,
+        "trolley_utilisation_pct": round(utilisation, 1),
+        "replenishment_trips": replenishments,
+        "missed_detections": missed,
+        "detection_coverage": round(coverage, 2),
+    }
+
+
+WHATIF_METRIC_KEYS = (
+    "stockouts",
+    "avg_wait_s",
+    "trolley_utilisation_pct",
+    "replenishment_trips",
+    "missed_detections",
+)
 
 
 if __name__ == "__main__":

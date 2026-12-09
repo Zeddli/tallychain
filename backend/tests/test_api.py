@@ -147,10 +147,42 @@ def test_trolley_task_endpoint_is_small(tmp_path):
         assert client.get("/trolleys/T9/task").status_code == 404
 
 
-def test_whatif_still_501_until_task_9b(tmp_path):
+def test_whatif_rejects_bad_params(tmp_path):
     client, _store = make_client(tmp_path)
     with client:
-        assert client.post("/whatif", json={"preset": "raya_promo"}).status_code == 501
+        assert client.post("/whatif", json={"trolleys": 9}).status_code == 422
+        assert client.post("/whatif", json={"racks": 0}).status_code == 422
+        assert client.post("/whatif", json={"cameras": "two"}).status_code == 422
+        r = client.post("/whatif", json={})
+        assert r.status_code == 200
+        assert r.json()["after_params"]["shift_minutes"] == 60  # default
+
+
+def test_whatif_more_trolleys_never_worse_wait(tmp_path):
+    """Task 9b: response shape, and adding trolleys must not make the
+    average pick wait worse."""
+    client, _store = make_client(tmp_path)
+    with client:
+        r = client.post("/whatif", json={"trolleys": 1, "shift_minutes": 30})
+        assert r.status_code == 200
+        base = r.json()
+        r = client.post("/whatif", json={"trolleys": 6, "shift_minutes": 30})
+        assert r.status_code == 200
+        more = r.json()
+    for body in (base, more):
+        for key in ("before", "after", "deltas", "explain"):
+            assert key in body
+        for key in (
+            "stockouts",
+            "avg_wait_s",
+            "trolley_utilisation_pct",
+            "replenishment_trips",
+            "missed_detections",
+        ):
+            assert key in body["before"] and key in body["after"] and key in body["deltas"]
+        assert body["before"]["detection_coverage"] == 0.5  # 1 camera
+        assert isinstance(body["explain"], str) and body["explain"]
+    assert more["after"]["avg_wait_s"] <= base["after"]["avg_wait_s"]
 
 
 def test_floor_from_worker_exposed_in_state(tmp_path):

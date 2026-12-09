@@ -188,10 +188,10 @@ export default function Dashboard() {
           TallyChain
         </div>
         <nav className="topbar-nav" aria-label="Main">
-          {/* /simulate arrives with Task 9b; the link stays hidden until then */}
           <a className="active" href="/dashboard">
             Live
           </a>
+          <a href="/whatif">What-if</a>
         </nav>
         <SearchBar skus={skus} onSelectSku={openSearch} />
         <div className="topbar-conn">
