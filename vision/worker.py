@@ -5,7 +5,8 @@ Usage (from repo root):
 
 - `--source` is a DroidCam/IP Webcam URL tonight (e.g. http://<phone-ip>:4747/video)
   or a camera index (0, 1, ...) for USB webcams tomorrow.
-- `--mode cctv` posts trolley + carton positions in board cm (overhead camera).
+- `--mode cctv` posts trolley, carton and shelf-marker positions in board cm
+  (overhead camera; the shelf markers 20-31 give each rack its live position).
 - `--mode rack` posts carton -> (rack, level) from the rack camera.
 """
 
@@ -58,8 +59,9 @@ def _cctv_observations(
     board_dets = board.dedupe(detections)
     obs: list[Observation] = []
     for mid, px, py in board_dets:
-        # corners are used for the homography; shelf ids belong to the rack camera
-        if mid in config.CORNER_MARKER_IDS or mid in config.SHELF_MARKERS:
+        # corners are used for the homography; shelf markers 20-31 are posted
+        # so the store can derive each rack's live position from them
+        if mid in config.CORNER_MARKER_IDS:
             continue
         x, y = board.to_board(H, (px, py))
         obs.append(

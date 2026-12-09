@@ -2,20 +2,24 @@
 
 `python -m sim.simulator --scenario demo` posts the whole story to the API in
 real time. The script is a list of (second, action, ...) steps; every second
-each trolley, each carton riding a trolley and each parked carton is "seen"
-by the simulated overhead camera, exactly like the vision worker would.
+each trolley, each carton riding a trolley, each parked carton and each
+rack's shelf markers is "seen" by the simulated overhead camera, exactly
+like the vision worker would (shelf markers 20-31 give the racks their live
+positions).
 
-End state after SCENARIO_END_S (Task 7 Step 5, Day-2 verify):
-- T3 idle in RESERVE holding 8 x MILO-24 (returned overflow: hidden stock,
-  not a stalled transfer). It parks before the pick spike so the strategy
-  can fetch from it — an auto-applied reorder would otherwise cover the
-  shortfall in-flight and suppress the fetch task (Review Focus 7).
-- T1 picks the 6 MILO from FORWARD and parks in STAGING with them; the pick
-  spike raises a `runout` alert for MILO-24 at FORWARD and the strategy
-  auto-applies a `fetch` task T3 -> FORWARD.
-- exactly one `missing` alert for a carton from T2,
-- T2 stalls in the AISLE (stalled transfer) -> one `delay` alert and a
-  `check` task.
+The floor is two racks and open floor — no zones:
+- Rack A (pick face) at (44, 12), Rack B (reserve) at (12, 12).
+
+End state after SCENARIO_END_S (Day-2 verify):
+- Rack A keeps 3 x MILO-24 after the pick spike, so the runout alert reads
+  "MILO-24 runs out in 5 min at Rack A", not 0.
+- T1 picks the 6 MILO from Rack A and rolls away with them (still moving at
+  the end, so it is neither a donor nor stalled).
+- T3 parks idle with 8 x MILO-24 (hidden stock); the ladder auto-applies
+  `fetch` T3 -> RACK-A plus `move` RACK-B -> RACK-A (reserve above the
+  floor), so no reorder is needed at all.
+- exactly one `missing` alert: "1 x MILO-24 missing from T2 near Rack A".
+- T2 stalls 35 s (2 cartons) -> one `delay` alert and a `check` task.
 
 Positions are board centimetres; every approach path keeps more than the
 8 cm trolley radius away from parked cartons, so nothing is relocated by
@@ -44,52 +48,93 @@ RIDING_OFFSETS = [
     (0.0, -2.5),
 ]
 
-SCENARIO_END_S = 50
+SCENARIO_END_S = 49
+
+# Shelf-marker positions per rack, symmetric around the rack position so the
+# mean matches config.RACK_DEFAULTS (Rack A 44,12; Rack B 12,12).
+SHELF_MARKER_POS: dict[int, tuple[float, float]] = {
+    26: (40.0, 8.0),
+    27: (48.0, 8.0),
+    28: (40.0, 12.0),
+    29: (48.0, 12.0),
+    30: (40.0, 16.0),
+    31: (48.0, 16.0),
+    20: (8.0, 8.0),
+    21: (16.0, 8.0),
+    22: (8.0, 12.0),
+    23: (16.0, 12.0),
+    24: (8.0, 16.0),
+    25: (16.0, 16.0),
+}
 
 # The demo script: (second, action, ...) applied at the start of their second.
 #   ("trolley", tid, x, y)       trolley position from this second on
 #   ("load", tid, [carton_ids])  the runner lifts these cartons onto the trolley
-#   ("stock", marker_id, x, y)   carton parked at a fixed spot (FORWARD rack)
+#   ("stock", marker_id, x, y)   carton parked at a fixed spot (a rack)
 #   ("vanish", marker_id)        carton stops being seen (hidden / taken)
 SCENARIO: list[tuple] = [
     # -- t=0: opening state ------------------------------------------------
-    (0.0, "trolley", "T1", 44.0, 68.0),  # T1 waits empty in FORWARD, south side
-    (0.0, "trolley", "T2", 40.0, 30.0),  # T2 waits in FORWARD holding 1 MILO + 1 DETTOL
-    (0.0, "trolley", "T3", 12.0, 20.0),  # T3 already parked idle in RESERVE with 8 MILO
-    (0.0, "load", "T2", [110, 131]),  # 110 MILO-24 and 131 DETTOL-12 ride on T2
-    (0.0, "load", "T3", [106, 107, 108, 109, 111, 112, 113, 114]),  # 8 x MILO-24 on T3
-    (0.0, "stock", 100, 26.0, 6.0),  # FORWARD rack holds 6 x MILO-24 ...
-    (0.0, "stock", 101, 26.0, 10.0),
-    (0.0, "stock", 102, 26.0, 14.0),
-    (0.0, "stock", 103, 26.0, 18.0),
-    (0.0, "stock", 104, 26.0, 22.0),
-    (0.0, "stock", 105, 26.0, 26.0),
-    (0.0, "stock", 132, 44.0, 6.0),  # ... and 4 x DETTOL-12 on the other side
-    (0.0, "stock", 133, 44.0, 10.0),
-    (0.0, "stock", 134, 44.0, 14.0),
-    (0.0, "stock", 135, 44.0, 18.0),
-    # -- t=2-4: T1 drives to the MILO stack and waits there ----------------
-    (2.0, "trolley", "T1", 36.0, 52.0),
-    (3.0, "trolley", "T1", 32.0, 42.0),
-    (4.0, "trolley", "T1", 32.0, 36.0),  # T1 parks beside the MILO stack (idle from t=24)
-    # -- t=16: pick spike part 1 - T2 loads the 4 DETTOL (confirmed t=17) --
-    (16.0, "trolley", "T2", 40.0, 22.0),  # T2 backs up to the DETTOL stack
-    (16.0, "load", "T2", [132, 133, 134, 135]),
-    # -- t=18-19: T2 rolls into the AISLE and stops ------------------------
-    (18.0, "trolley", "T2", 46.0, 28.0),
-    (19.0, "trolley", "T2", 52.0, 32.0),  # T2 stalls here (6 cartons, then 5)
-    # -- t=25: one MILO vanishes from T2. MISSING_AFTER_S = 15 s, so the
-    #    missing alert fires on the tick at t=39 --------------------------
-    (25.0, "vanish", 110),
-    # -- t=28: pick spike part 2 - T1 loads all 6 MILO (confirmed t=29;
-    #    T3 has been idle since t=20, so the strategy fetches from it) ----
-    (28.0, "load", "T1", [100, 101, 102, 103, 104, 105]),
-    # -- t=29-32: T1 carries the 6 MILO to STAGING -------------------------
-    (29.0, "trolley", "T1", 46.0, 42.0),
-    (30.0, "trolley", "T1", 64.0, 44.0),
-    (31.0, "trolley", "T1", 82.0, 46.0),
-    (32.0, "trolley", "T1", 90.0, 46.0),  # T1 parks in STAGING with the picked cartons
+    (0.0, "trolley", "T1", 50.0, 22.0),  # T1 waits empty below Rack A
+    (0.0, "trolley", "T2", 58.0, 30.0),  # T2 waits holding 1 MILO + 2 DETTOL
+    (0.0, "trolley", "T3", 10.0, 60.0),  # T3 starts in the corner with 8 MILO
+    (0.0, "load", "T2", [114, 134, 135]),  # 114 MILO-24, 134/135 DETTOL-12
+    (0.0, "load", "T3", [106, 107, 108, 109, 110, 111, 112, 113]),  # 8 x MILO-24
+    (0.0, "stock", 100, 41.0, 10.0),  # Rack A holds 9 x MILO-24 ...
+    (0.0, "stock", 101, 43.0, 10.0),
+    (0.0, "stock", 102, 45.0, 10.0),
+    (0.0, "stock", 103, 47.0, 10.0),
+    (0.0, "stock", 104, 41.0, 13.0),
+    (0.0, "stock", 105, 43.0, 13.0),
+    (0.0, "stock", 115, 45.0, 13.0),
+    (0.0, "stock", 116, 47.0, 13.0),
+    (0.0, "stock", 117, 44.0, 16.0),
+    (0.0, "stock", 118, 10.0, 9.0),  # ... Rack B holds 9 x MILO-24 (reserve)
+    (0.0, "stock", 119, 12.0, 9.0),
+    (0.0, "stock", 120, 14.0, 9.0),
+    (0.0, "stock", 121, 10.0, 13.0),
+    (0.0, "stock", 122, 14.0, 13.0),
+    (0.0, "stock", 123, 12.0, 16.0),
+    (0.0, "stock", 124, 9.0, 12.0),
+    (0.0, "stock", 125, 15.0, 12.0),
+    (0.0, "stock", 126, 12.0, 7.0),
+    (0.0, "stock", 130, 8.0, 10.0),  # plus DETTOL and MAGGI
+    (0.0, "stock", 131, 16.0, 10.0),
+    (0.0, "stock", 132, 8.0, 14.0),
+    (0.0, "stock", 133, 16.0, 14.0),
+    (0.0, "stock", 160, 10.0, 15.0),
+    (0.0, "stock", 161, 14.0, 15.0),
+    # -- t=2-6: T1 drives below the Rack A stack and waits there -----------
+    (2.0, "trolley", "T1", 47.5, 24.0),
+    (4.0, "trolley", "T1", 45.0, 26.0),
+    (6.0, "trolley", "T1", 42.0, 26.0),  # parked 13 cm clear of the stack
+    # -- t=12: T2 shifts, then the MILO vanishes from it. MISSING_AFTER_S
+    #    = 15 s, so the missing alert fires on the tick at t=35 -----------
+    (12.0, "trolley", "T2", 61.0, 32.0),
+    (20.0, "vanish", 114),
+    # -- t=14: T2 stops. Idle from t=34, stalled from t=44 (35 s by t=49) --
+    (14.0, "trolley", "T2", 58.0, 35.0),
+    # -- t=10-20: T3 drives in and parks idle with its 8 MILO --------------
+    (10.0, "trolley", "T3", 14.0, 54.0),
+    (12.0, "trolley", "T3", 19.0, 47.0),
+    (14.0, "trolley", "T3", 22.0, 44.0),
+    (16.0, "trolley", "T3", 25.0, 41.5),
+    (18.0, "trolley", "T3", 28.0, 39.0),
+    (20.0, "trolley", "T3", 31.0, 37.0),  # parks; idle from t=40
+    # -- t=24-26: T1 drives below the Rack A stack and waits there ---------
+    (24.0, "trolley", "T1", 47.0, 24.0),
+    (26.0, "trolley", "T1", 44.0, 26.0),  # parked 10 cm clear of the stack
+    # -- t=42: pick spike - T1 loads 6 of the 9 MILO (confirmed t=43).
+    #    Rack A keeps 3, so the alert says "runs out in 5 min"; T3 is idle,
+    #    so the ladder fetches from T3 and moves the reserve ---------------
+    (42.0, "load", "T1", [100, 101, 102, 103, 104, 105]),
+    # -- t=44-48: T1 rolls away with the picked cartons --------------------
+    (44.0, "trolley", "T1", 52.0, 30.0),
+    (46.0, "trolley", "T1", 64.0, 36.0),
+    (48.0, "trolley", "T1", 76.0, 42.0),  # last move; never idle in-window
 ]
+
+# steps are applied in list order; keep them strictly by time
+SCENARIO.sort(key=lambda step: step[0])
 
 _TROLLEY_MARKER = {name: marker for marker, name in config.TROLLEY_MARKERS.items()}
 
@@ -137,6 +182,8 @@ class DemoRun:
                     ts=t, marker_id=_TROLLEY_MARKER[tid], x=x, y=y, conf=1.0, source="cctv"
                 )
             )
+        for mid, (x, y) in SHELF_MARKER_POS.items():
+            obs.append(Observation(ts=t, marker_id=mid, x=x, y=y, conf=1.0, source="cctv"))
         for tid, carton_ids in self.riding.items():
             x, y = self.trolley_pos[tid]
             for cid in carton_ids:
@@ -169,7 +216,7 @@ def run(api: str, scenario: str = "demo") -> None:
             print(f"t={t:3d}s  posted {len(batch)} observations")
             if t < SCENARIO_END_S:
                 time.sleep(1.0)
-    print("demo done — GET /state now shows the Task 7 Step 5 end state")
+    print("demo done — GET /state now shows the Day-2 end state")
 
 
 def main() -> None:

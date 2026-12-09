@@ -5,7 +5,7 @@ Usage: python -m vision.markers [out_dir]   (default out/markers)
 Sheets:
 - corners.png        IDs 0-3, 6 cm  (board corners TL, TR, BR, BL)
 - trolleys.png       IDs 10-12, 4 cm (T1-T3)
-- shelf_levels.png   IDs 20-31, 3 cm, labelled e.g. "FORWARD L2 left"
+- shelf_levels.png   IDs 20-31, 3 cm, labelled e.g. "RACK-A L2 left"
 - cartons_top.png    IDs 100-249, 2.5 cm, SKU name printed under each
 - cartons_front.png  same IDs again (one sheet for top faces, one for fronts)
 """

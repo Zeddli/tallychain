@@ -54,11 +54,11 @@ class ConnectionManager:
 def _snapshot(store) -> dict:
     return {
         "type": "snapshot",
+        "racks": store.racks_payload(),
         "trolleys": [asdict(t) for t in store.trolleys.values()],
         "cartons": [asdict(c) for c in store.cartons.values()],
         "alerts": [asdict(a) for a in store.alerts],
         "tasks": [asdict(t) for t in store.tasks.values()],
-        "zones": config.ZONES,
     }
 
 
@@ -227,11 +227,11 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     async def get_state(request: Request) -> dict:
         store = request.app.state.store
         return {
+            "racks": store.racks_payload(),
             "trolleys": [asdict(t) for t in store.trolleys.values()],
             "cartons": [asdict(c) for c in store.cartons.values()],
             "alerts": [asdict(a) for a in store.alerts],
             "tasks": [asdict(t) for t in store.tasks.values()],
-            "zones": config.ZONES,
         }
 
     @app.websocket("/ws")
@@ -249,7 +249,10 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     @app.get("/search")
     async def search_sku(sku: str, request: Request) -> dict:
         store = request.app.state.store
-        return {"sku": sku, "results": search.where(sku, store.trolleys, store.cartons)}
+        return {
+            "sku": sku,
+            "results": search.where(sku, store.trolleys, store.cartons, store.racks),
+        }
 
     @app.get("/strategy")
     async def get_strategy(request: Request) -> dict:
