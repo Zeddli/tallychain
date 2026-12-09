@@ -35,16 +35,19 @@ def test_seed_inventory_puts_the_pick_face_low_on_milo(tmp_path):
     assert stock[("MILO-24", config.RACK_A)] == 1  # below the reserve floor of 3
     assert stock[("MILO-24", config.RACK_B)] == 4
     assert config.reserve_floor_of("MILO-24") == 3
-    # the other SKUs sit above their floors on both racks
+    # the other SKUs sit at/above their floors on the pick face
     for sku in ("NESCAFE-12", "MAGGI-30", "DUTCHLADY-6"):
         assert stock[(sku, config.RACK_A)] >= config.reserve_floor_of(sku)
-        assert stock[(sku, config.RACK_B)] >= config.reserve_floor_of(sku)
+    # at most two cartons per shelf level
+    from collections import Counter
+    per_level = Counter((c.location, c.level) for c in store.cartons.values())
+    assert max(per_level.values()) <= 2
     # every seeded carton has a level on its rack
     for c in store.cartons.values():
         assert c.level is not None
     # seeding is a no-op when cartons already exist
     store.seed_inventory()
-    assert len(store.cartons) == 19
+    assert len(store.cartons) == 15
 
 
 def test_startup_seeds_the_inventory(tmp_path):

@@ -227,18 +227,15 @@ class Store:
             (161, "MAGGI-30", config.RACK_A, 3),
             (190, "DUTCHLADY-6", config.RACK_A, 4),
             (191, "DUTCHLADY-6", config.RACK_A, 4),
+            # reserve rack: two cartons per shelf level
             (118, "MILO-24", config.RACK_B, 1),
-            (119, "MILO-24", config.RACK_B, 2),
-            (120, "MILO-24", config.RACK_B, 3),
-            (121, "MILO-24", config.RACK_B, 4),
-            (130, "NESCAFE-12", config.RACK_B, 1),
-            (131, "NESCAFE-12", config.RACK_B, 2),
-            (132, "NESCAFE-12", config.RACK_B, 3),
-            (162, "MAGGI-30", config.RACK_B, 1),
-            (163, "MAGGI-30", config.RACK_B, 2),
-            (164, "MAGGI-30", config.RACK_B, 3),
-            (192, "DUTCHLADY-6", config.RACK_B, 1),
-            (193, "DUTCHLADY-6", config.RACK_B, 2),
+            (119, "MILO-24", config.RACK_B, 1),
+            (120, "MILO-24", config.RACK_B, 2),
+            (121, "MILO-24", config.RACK_B, 2),
+            (130, "NESCAFE-12", config.RACK_B, 3),
+            (131, "NESCAFE-12", config.RACK_B, 3),
+            (162, "MAGGI-30", config.RACK_B, 4),
+            (163, "MAGGI-30", config.RACK_B, 4),
         ]
         for marker_id, sku, rack, level in items:
             r = self.racks.get(rack)

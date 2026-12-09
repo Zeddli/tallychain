@@ -251,7 +251,7 @@ const RACK_W_FALLBACK = 30;
 const RACK_D_FALLBACK = 14;
 const POST_H = 52;
 const SHELF_YS = [6, 19, 32, 45]; // level 1..4, bottom shelf lowest
-const SLOTS = 5;
+const SLOTS = 2; // two cartons per shelf level
 const CART = { W: 5, H: 8, D: 10 }; // carton in a slot
 const HOLE_YS = [9, 20, 31, 42, 51]; // perforation marks along the uprights
 
@@ -336,13 +336,6 @@ function RackStruct({
           spec: { p: [px, y - 1.5, pz + RACK_D / 2 + 0.2], s: [RACK_W, 1.8, 0.8] },
           color: stripColor(list.length, rate),
         });
-        // thin dividers mark the slots; empty slots stay visibly empty
-        for (let i = 1; i < SLOTS; i++) {
-          dividers.push({
-            p: [px - RACK_W / 2 + 1 + SLOT_W * i, y + 4.6, pz],
-            s: [0.5, 8, RACK_D - 2.4],
-          });
-        }
         list.forEach((c, i) => {
           const x = px - RACK_W / 2 + 1 + SLOT_W * (i + 0.5);
           bodies.push({ pos: [x, y + 4.6, pz], size: [CART.W, CART.H, CART.D], sku: c.sku });
