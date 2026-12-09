@@ -3,7 +3,7 @@
 // T3 (button + RGB LED) on a single board.
 //
 // Wiring: DT=GPIO 16, SCK=GPIO 4, R=25, G=26, B=27 (common cathode,
-// HIGH = on), button GPIO 13 -> GND (INPUT_PULLUP). See ../README.md.
+// HIGH = on), button GPIO 22 -> GND (INPUT_PULLUP). See ../README.md.
 //
 // Requires firmware/tallynode/secrets.h (copy from ../secrets.h.example).
 //
@@ -27,10 +27,10 @@
 // ---- pins ----
 const int PIN_DT = 16;
 const int PIN_SCK = 4;
-const int PIN_BTN = 13;
-const int PIN_R = 25;
-const int PIN_G = 26;
-const int PIN_B = 27;
+const int PIN_BTN = 22;
+const int PIN_R = 18;
+const int PIN_G = 19;
+const int PIN_B = 21;
 
 // ---- constants ----
 const char* LOCATION = "RACK-A";   // pick face; the load cell sits here

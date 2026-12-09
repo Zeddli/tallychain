@@ -18,10 +18,10 @@ LED). Two sketches live here:
 | HX711 | VCC | 3V3 |
 | HX711 | GND | GND |
 | RGB LED module (pins "- R G B", common cathode, built-in resistors) | - | GND |
-| RGB LED module | R | GPIO 25 |
-| RGB LED module | G | GPIO 26 |
-| RGB LED module | B | GPIO 27 |
-| Button | one leg | GPIO 13 |
+| RGB LED module | R | GPIO 18 |
+| RGB LED module | G | GPIO 19 |
+| RGB LED module | B | GPIO 21 |
+| Button | one leg | GPIO 22 |
 | Button | other leg | GND |
 
 Notes:

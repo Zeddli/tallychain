@@ -4,8 +4,8 @@
 // Wiring (see ../README.md for the full table):
 //   HX711:  DT -> GPIO 16, SCK -> GPIO 4, VCC -> 3V3, GND -> GND
 //   RGB module (common cathode, pins "- R G B", built-in resistors):
-//           "-" -> GND, R -> GPIO 25, G -> GPIO 26, B -> GPIO 27, HIGH = on
-//   Button: GPIO 13 (INPUT_PULLUP) -> one leg, other leg -> GND
+//           "-" -> GND, R -> GPIO 18, G -> GPIO 19, B -> GPIO 21, HIGH = on
+//   Button: GPIO 22 (INPUT_PULLUP) -> one leg, other leg -> GND
 //
 // Serial monitor at 115200. Commands:
 //   t        = tare (empty plate)
@@ -16,10 +16,10 @@
 
 const int PIN_DT = 16;
 const int PIN_SCK = 4;
-const int PIN_BTN = 13;
-const int PIN_R = 25;
-const int PIN_G = 26;
-const int PIN_B = 27;
+const int PIN_BTN = 22;
+const int PIN_R = 18;
+const int PIN_G = 19;
+const int PIN_B = 21;
 
 // Purely a starting guess: always run the c<grams> calibration to find yours.
 const float DEFAULT_CAL_FACTOR = 2280.0f;
