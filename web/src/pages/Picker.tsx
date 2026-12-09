@@ -6,12 +6,16 @@
 import { useRef, useState } from "react";
 import { Check, ChevronLeft, EyeOff } from "lucide-react";
 import { API_BASE } from "../api";
+import { fmtPlace } from "../format";
 
 interface Result {
   count: number;
   camera_count: number;
   match: boolean;
 }
+
+/* Handover points: the two racks and the three trolleys. */
+const PLACES = ["RACK-A", "RACK-B", "T1", "T2", "T3"];
 
 export default function Picker() {
   const [location, setLocation] = useState<string | null>(null);
@@ -63,12 +67,11 @@ export default function Picker() {
       <div className="phone-page">
         <div className="picker-places">
           <h1 className="t-title">Where are you?</h1>
-          <button type="button" className="place-tile" onClick={() => choosePlace("STAGING")}>
-            STAGING
-          </button>
-          <button type="button" className="place-tile" onClick={() => choosePlace("DISPATCH")}>
-            DISPATCH
-          </button>
+          {PLACES.map((place) => (
+            <button key={place} type="button" className="place-tile" onClick={() => choosePlace(place)}>
+              {fmtPlace(place)}
+            </button>
+          ))}
         </div>
       </div>
     );
@@ -82,7 +85,7 @@ export default function Picker() {
             <ChevronLeft size={20} /> Back
           </button>
           <p className="t-body">
-            Take a photo of everything on the {location} table.
+            Take a photo of everything on {location !== null ? fmtPlace(location) : "…"}.
           </p>
           {previewUrl !== null && (
             <img className="picker-preview" src={previewUrl} alt="Handover photo preview" />

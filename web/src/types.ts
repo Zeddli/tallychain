@@ -7,7 +7,6 @@ export interface Trolley {
   id: string;
   x: number;
   y: number;
-  zone: string | null;
   status: TrolleyStatus;
   last_seen_ts: number;
   contents: Record<string, number>;
@@ -15,10 +14,17 @@ export interface Trolley {
   moved_ts: number;
 }
 
+export interface Rack {
+  id: string;
+  x: number;
+  y: number;
+  levels: number;
+}
+
 export interface Carton {
   marker_id: number;
   sku: string;
-  location: string; // a zone name or a trolley id
+  location: string; // a trolley id, a rack id, or "FLOOR"
   x: number;
   y: number;
   last_seen_ts: number;
@@ -56,14 +62,12 @@ export interface Task {
   accepted_ts: number | null;
 }
 
-export type Zones = Record<string, [number, number]>;
-
 export interface Snapshot {
+  racks: Rack[];
   trolleys: Trolley[];
   cartons: Carton[];
   alerts: Alert[];
   tasks: Task[];
-  zones: Zones;
 }
 
 /* StrategyPlan arrives as WS {"type": "strategy"} events (Task 6b). */
@@ -82,12 +86,12 @@ export interface SearchRow {
   qty: number;
   x: number;
   y: number;
-  kind: "trolley" | "zone";
+  kind: "trolley" | "rack";
   status?: TrolleyStatus;
   level?: number | null;
 }
 
-/* {"type": "forecast"} payload: run-out minutes per (sku, FORWARD). */
+/* {"type": "forecast"} payload: run-out minutes per (sku, RACK-A). */
 export interface ForecastEntry {
   sku: string;
   location: string;

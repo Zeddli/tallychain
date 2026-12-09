@@ -1,5 +1,5 @@
-/* Trolley drawer (design 3.5): id, status chip, zone, contents table (rows
-   with 0 hidden), current task, last moves (max 5). No buttons. */
+/* Trolley drawer (design 3.5): id, status chip, contents table (rows with
+   0 hidden), current task, last moves (max 5). No buttons. */
 
 import { fmtSeconds, relTime } from "../format";
 import type { MoveEntry } from "../state";
@@ -38,9 +38,6 @@ export default function TrolleyPanel({ trolley, tasks, moves, nowMs }: Props) {
         <span className={CHIP_CLASS[trolley.status]}>
           {STATUS_WORD[trolley.status]}
           {trolley.status !== "moving" && ` ${fmtSeconds(Math.max(0, nowMs / 1000 - (trolley.status === "idle" ? trolley.moved_ts : trolley.last_seen_ts)))}`}
-        </span>
-        <span className="t-body" style={{ color: "var(--ink-muted)" }}>
-          {trolley.zone ?? "—"}
         </span>
       </div>
 

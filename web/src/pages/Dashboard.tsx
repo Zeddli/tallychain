@@ -5,14 +5,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, TriangleAlert, WifiOff, Map as MapIcon } from "lucide-react";
 import FloorMap from "../map/FloorMap";
-import { project, zoneCentreX } from "../map/projection";
+import { boardCentre, project } from "../map/projection";
 import { apiGet } from "../api";
 import AlertList from "../panels/AlertList";
 import RackPanel from "../panels/RackPanel";
 import SearchBar from "../panels/SearchBar";
 import StrategyPanel from "../panels/StrategyPanel";
 import TrolleyPanel from "../panels/TrolleyPanel";
-import { fmtRM } from "../format";
+import { fmtPlace, fmtRM } from "../format";
 import { store, useTally, type MoveEntry } from "../state";
 import type { Alert, SearchRow } from "../types";
 
@@ -23,19 +23,12 @@ type Drawer =
 
 const HINT_KEY = "tallychain-hint-seen";
 
-function alertSubject(a: Alert): string | null {
+function alertSubject(a: Alert, rackIds: Set<string>): string | null {
   const trolley = a.text.match(/\bT\d\b/);
   if (trolley) return trolley[0];
-  if (a.location && a.location in KNOWN_ZONES_PLACEHOLDER) return a.location;
+  if (a.location && rackIds.has(a.location)) return a.location;
   return null;
 }
-const KNOWN_ZONES_PLACEHOLDER: Record<string, true> = {
-  RESERVE: true,
-  FORWARD: true,
-  AISLE: true,
-  STAGING: true,
-  DISPATCH: true,
-};
 
 export default function Dashboard() {
   const tally = useTally();
@@ -64,13 +57,14 @@ export default function Dashboard() {
     prevStatus.current = tally.status;
   }, [tally.status]);
 
-  // Esc closes the drawer (design 3.5).
+  // Esc closes the drawer (design 3.5) and clears the search highlight.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setDrawer(null);
+      if (e.key === "Escape") closeDrawer();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const data = tally.data;
@@ -78,7 +72,8 @@ export default function Dashboard() {
   const cartons = data?.cartons ?? [];
   const alerts = data?.alerts ?? [];
   const tasks = data?.tasks ?? [];
-  const zones = data?.zones ?? {};
+  const racks = data?.racks ?? [];
+  const rackIds = useMemo(() => new Set(racks.map((r) => r.id)), [racks]);
 
   const problemCount = alerts.length;
   const rmAtRisk = alerts.reduce((acc, a) => acc + a.rm_at_risk, 0);
@@ -91,15 +86,15 @@ export default function Dashboard() {
   );
   const topAlert = sortedAlerts[0] ?? null;
   const focusAlert = hoverAlert ?? topAlert;
-  const focusSubject = focusAlert ? alertSubject(focusAlert) : null;
+  const focusSubject = focusAlert ? alertSubject(focusAlert, rackIds) : null;
 
   // Search results come from GET /search (backend search.where): trolleys
-  // first, idle before moving; zone rows carry the shelf level.
+  // first, idle before moving; rack rows carry the shelf level.
   const searchRowsByKind = useMemo(() => {
     if (searchRows === null) return null;
     return {
       trolleyRows: searchRows.filter((r) => r.kind === "trolley"),
-      zoneRows: searchRows.filter((r) => r.kind === "zone"),
+      rackRows: searchRows.filter((r) => r.kind === "rack"),
     };
   }, [searchRows]);
 
@@ -117,24 +112,24 @@ export default function Dashboard() {
     [cartons]
   );
 
-  // Rack-bar colours come from the 1 Hz forecast: rate per zone (sum of the
+  // Rack-bar colours come from the 1 Hz forecast: rate per rack (sum of the
   // SKUs draining it) decides warn/danger per level bar.
-  const forecastByZone = useMemo(() => {
-    const byZone: Record<string, number> = {};
+  const forecastByRack = useMemo(() => {
+    const byRack: Record<string, number> = {};
     for (const f of tally.forecast) {
-      byZone[f.location] = (byZone[f.location] ?? 0) + f.rate_per_min;
+      byRack[f.location] = (byRack[f.location] ?? 0) + f.rate_per_min;
     }
-    return byZone;
+    return byRack;
   }, [tally.forecast]);
 
-  // Dashed route from STAGING to the first search result (design 3.6).
+  // Dashed route from the board centre to the first search result (design 3.6).
   const searchRoute = useMemo(() => {
     if (searchRows === null || searchRows.length === 0) return null;
     const first = searchRows[0];
-    const from = project(zoneCentreX(zones, "STAGING"), 37.5, 1);
+    const from = project(boardCentre().x, boardCentre().y, 1);
     const to = project(first.x, first.y, 1);
     return { from, to };
-  }, [searchRows, zones]);
+  }, [searchRows]);
 
   function openSearch(sku: string) {
     setDrawer({ kind: "search", sku });
@@ -144,6 +139,12 @@ export default function Dashboard() {
     )
       .then((res) => setSearchRows(res.results))
       .catch(() => setSearchRows([]));
+  }
+
+  // Closing any drawer clears the search highlight (no stuck pale circles).
+  function closeDrawer() {
+    setDrawer(null);
+    setSearchRows(null);
   }
 
   const paused = tally.status === "paused";
@@ -212,10 +213,10 @@ export default function Dashboard() {
             cartons={cartons}
             alerts={alerts}
             tasks={tasks}
-            zones={zones}
+            racks={racks}
             paused={paused}
             nowMs={nowMs}
-            forecastByZone={forecastByZone}
+            forecastByRack={forecastByRack}
             selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
             highlightIds={highlightIds}
             extraRoute={searchRoute}
@@ -265,7 +266,7 @@ export default function Dashboard() {
             </>
           ) : drawer.kind === "trolley" ? (
             <>
-              <button type="button" className="btn btn-text drawer-back" onClick={() => setDrawer(null)}>
+              <button type="button" className="btn btn-text drawer-back" onClick={closeDrawer}>
                 <ChevronLeft size={20} /> Back to Needs you now
               </button>
               {(() => {
@@ -290,7 +291,7 @@ export default function Dashboard() {
             </>
           ) : drawer.kind === "rack" ? (
             <>
-              <button type="button" className="btn btn-text drawer-back" onClick={() => setDrawer(null)}>
+              <button type="button" className="btn btn-text drawer-back" onClick={closeDrawer}>
                 <ChevronLeft size={20} /> Back to Needs you now
               </button>
               <RackPanel
@@ -303,7 +304,7 @@ export default function Dashboard() {
             </>
           ) : (
             <>
-              <button type="button" className="btn btn-text drawer-back" onClick={() => setDrawer(null)}>
+              <button type="button" className="btn btn-text drawer-back" onClick={closeDrawer}>
                 <ChevronLeft size={20} /> Back to Needs you now
               </button>
               <SearchDrawer sku={drawer.sku} rows={searchRowsByKind} onOpenTrolley={(id) => setDrawer({ kind: "trolley", id })} onOpenRack={(name) => setDrawer({ kind: "rack", name })} />
@@ -334,7 +335,7 @@ function SearchDrawer({
   sku: string;
   rows: {
     trolleyRows: SearchRow[];
-    zoneRows: SearchRow[];
+    rackRows: SearchRow[];
   } | null;
   onOpenTrolley: (id: string) => void;
   onOpenRack: (name: string) => void;
@@ -351,8 +352,8 @@ function SearchDrawer({
       </div>
     );
   }
-  const places = rows.trolleyRows.length + rows.zoneRows.length;
-  const total = [...rows.trolleyRows, ...rows.zoneRows].reduce((a, r) => a + r.qty, 0);
+  const places = rows.trolleyRows.length + rows.rackRows.length;
+  const total = [...rows.trolleyRows, ...rows.rackRows].reduce((a, r) => a + r.qty, 0);
   const STATUS_WORD: Record<string, string> = { moving: "Moving", idle: "Idle", last_seen: "Last seen" };
   return (
     <div className="drawer">
@@ -379,14 +380,14 @@ function SearchDrawer({
           <span>{r.qty}</span>
         </button>
       ))}
-      {rows.zoneRows.map((r) => (
+      {rows.rackRows.map((r) => (
         <button
           type="button"
           key={`${r.location}-${r.level}`}
           className="search-row"
           onClick={() => onOpenRack(r.location)}
         >
-          <strong>{r.location}</strong>
+          <strong>{fmtPlace(r.location)}</strong>
           {r.level != null && <span className="t-small">Level {r.level}</span>}
           <span>{r.qty}</span>
         </button>

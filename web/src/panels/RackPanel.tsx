@@ -2,12 +2,12 @@
    bottom, SKU chips with counts, last movement per level, --danger left edge
    on a shelf with a run-out alert. */
 
-import { fmtLocation, relTime } from "../format";
+import { fmtLocation, fmtPlace, relTime } from "../format";
 import type { MoveEntry } from "../state";
 import type { Alert, Carton } from "../types";
 
 interface Props {
-  name: string;
+  name: string; // rack id ("RACK-A")
   cartons: Carton[];
   alerts: Alert[];
   moves: MoveEntry[];
@@ -23,7 +23,7 @@ export default function RackPanel({ name, cartons, alerts, moves, nowMs }: Props
   return (
     <div className="drawer">
       <div className="drawer-title">
-        <span className="t-title">{name} rack</span>
+        <span className="t-title">{fmtPlace(name)}</span>
         <span className="t-body" style={{ color: "var(--ink-muted)" }}>
           front view
         </span>

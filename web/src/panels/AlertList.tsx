@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Check, Clock, EyeOff, OctagonPause, TriangleAlert } from "lucide-react";
 import { apiPost } from "../api";
-import { fmtRM, relTime } from "../format";
+import { fmtPlace, fmtRM, relTime } from "../format";
 import type { Alert, Task } from "../types";
 
 interface Props {
@@ -28,7 +28,7 @@ const KIND_STYLE: Record<
 function recommendation(a: Alert): string {
   switch (a.kind) {
     case "missing":
-      return `Ask the runner to check ${a.location.startsWith("T") ? a.location : "the area"}.`;
+      return `Ask the runner to check ${fmtPlace(a.location)}.`;
     case "runout":
       return "Apply the plan to cover it before it runs out.";
     case "delay":
@@ -46,13 +46,10 @@ const TASK_VERB: Record<Task["kind"], string> = {
   rebalance: "Move",
 };
 
-/* Where a check task should be sent for an alert. */
+/* Where a check task should be sent for an alert: the alert's own location
+   (a trolley id or a rack id). */
 function checkTarget(a: Alert): { src: string; dst: string } {
-  const zoneMatch = a.text.match(/\b(RESERVE|FORWARD|AISLE|STAGING|DISPATCH)\b/);
-  if (a.location.startsWith("T")) {
-    return { src: a.location, dst: zoneMatch?.[1] ?? a.location };
-  }
-  return { src: a.location, dst: zoneMatch?.[1] ?? a.location };
+  return { src: a.location, dst: a.location };
 }
 
 export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) {
@@ -90,7 +87,7 @@ export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) 
           </summary>
           {inProgress.map((t) => (
             <div className="task-line" key={t.id}>
-              {TASK_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku}` : ""} · {t.src} → {t.dst}
+              {TASK_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku}` : ""} · {fmtPlace(t.src)} → {fmtPlace(t.dst)}
               <span className="t-small">
                 {t.status === "accepted" && t.accepted_ts !== null
                   ? `Accepted ${relTime(t.accepted_ts, nowMs)}`
@@ -115,10 +112,10 @@ export default function AlertList({ alerts, tasks, nowMs, onHoverCard }: Props) 
           <summary className="t-label" style={{ color: "var(--ink-muted)", padding: "8px 0" }}>
             DONE TODAY ({doneTasks.length})
           </summary>
-          {doneTasks.map((t) => (
-            <div className="task-line" key={t.id}>
-              <Check size={16} color="var(--ok)" />
-              {TASK_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku}` : ""} · {t.src} → {t.dst}
+        {doneTasks.map((t) => (
+          <div className="task-line" key={t.id}>
+            <Check size={16} color="var(--ok)" />
+            {TASK_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku}` : ""} · {fmtPlace(t.src)} → {fmtPlace(t.dst)}
               <span className="t-small">Done</span>
             </div>
           ))}

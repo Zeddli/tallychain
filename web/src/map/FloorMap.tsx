@@ -1,39 +1,48 @@
-/* Isometric floor map (design 3.4). Layers bottom to top: floor, zones,
-   racks with level bars, task arrows, missing segments, trolleys, highlights.
+/* Isometric floor map. Layers bottom to top: board outline, racks with
+   level bars, task arrows, missing segments, search route, trolleys.
    The map is grey by default; colour appears only on things that need
-   attention. Run-out zones get a steady red outline plus one pulse. */
+   attention. Run-out racks get a steady red outline plus one pulse.
+
+   No zones: the floor plan is the board outline, the two racks at their
+   live positions and open floor. Every arrow carries one label; labels
+   shift sideways to avoid colliding, and only one label occupies a spot. */
 
 import { useMemo } from "react";
 import { EyeOff, MoveRight, Pause, TriangleAlert } from "lucide-react";
-import type { Alert, Carton, Task, Trolley as TrolleyState, Zones } from "../types";
+import type { Alert, Carton, Rack, Task, Trolley as TrolleyState } from "../types";
 import Route, { type Pt } from "./Route";
 import Trolley from "./Trolley";
-import { MAP_VIEWBOX, RACKS, project } from "./projection";
+import { BOARD_H_CM, BOARD_W_CM, MAP_VIEWBOX, project } from "./projection";
 
 interface Props {
   trolleys: TrolleyState[];
   cartons: Carton[];
   alerts: Alert[];
   tasks: Task[];
-  zones: Zones;
+  racks: Rack[];
   paused: boolean;
   nowMs: number;
-  /* demand rate per zone (cartons/min) from the 1 Hz forecast; colours the
+  /* demand rate per rack (cartons/min) from the 1 Hz forecast; colours the
      rack level bars: --danger-fill below RUNOUT_ALERT_MIN, --warn-fill below
      COVER_MIN, --idle otherwise (design 3.4 layer 3) */
-  forecastByZone: Record<string, number>;
+  forecastByRack: Record<string, number>;
   selectedTrolleyId: string | null;
   highlightIds: Set<string>;
-  /* extra dashed route (e.g. STAGING → first search result), in projected pts */
+  /* extra dashed route (e.g. board centre → first search result), in
+     projected pts */
   extraRoute?: { from: Pt; to: Pt } | null;
   onSelectTrolley: (id: string) => void;
-  onSelectRack: (name: string) => void;
+  onSelectRack: (id: string) => void;
 }
 
-const BOARD_H = 75;
 // mirror backend/app/config.py demo thresholds
 const COVER_MIN = 30;
 const RUNOUT_ALERT_MIN = 15;
+
+/* rack footprint in cm: 26 wide x 14 deep, centred on the rack position */
+const RACK_HALF_W = 13;
+const RACK_HALF_D = 7;
+const FACE_H = 9;
 
 function barFill(count: number, ratePerMin: number): string {
   if (count <= 0) return "var(--surface-sunk)";
@@ -48,15 +57,55 @@ function poly(points: Pt[]): string {
   return points.map((p) => `${p.sx},${p.sy}`).join(" ");
 }
 
+function taskLabel(t: Task): string {
+  switch (t.kind) {
+    case "fetch":
+      return `fetch ${t.qty}`;
+    case "move":
+      return `move ${t.qty}`;
+    case "reorder":
+      return `reorder ${t.qty}`;
+    case "check":
+      return "check";
+    case "rebalance":
+      return "move empty";
+  }
+}
+
+/* Pick a collision-free label anchor: candidates walk sideways from the
+   arrow midpoint; the first clear spot wins, otherwise no label is drawn
+   (one label per spot). */
+function placeLabel(
+  from: Pt,
+  to: Pt,
+  placed: Pt[],
+  minDist = 6
+): { at: Pt; offset: number } | null {
+  const dx = to.sx - from.sx;
+  const dy = to.sy - from.sy;
+  const len = Math.hypot(dx, dy) || 1;
+  const px = -dy / len;
+  const py = dx / len;
+  const mid = { sx: (from.sx + to.sx) / 2, sy: (from.sy + to.sy) / 2 };
+  for (const offset of [2.5, -2.5, 5.5, -5.5, 8.5, -8.5]) {
+    const at = { sx: mid.sx + px * offset, sy: mid.sy + py * offset };
+    if (placed.every((p) => Math.hypot(p.sx - at.sx, p.sy - at.sy) >= minDist)) {
+      placed.push(at);
+      return { at, offset };
+    }
+  }
+  return null;
+}
+
 export default function FloorMap({
   trolleys,
   cartons,
   alerts,
   tasks,
-  zones,
+  racks,
   paused,
   nowMs,
-  forecastByZone,
+  forecastByRack,
   selectedTrolleyId,
   highlightIds,
   extraRoute,
@@ -64,25 +113,29 @@ export default function FloorMap({
   onSelectRack,
 }: Props) {
   const levelStock = useMemo(() => {
-    const stock = new Map<string, number>(); // "FORWARD:2" -> count
+    const stock = new Map<string, number>(); // "RACK-A:2" -> count
     for (const c of cartons) {
       if (c.missing || c.level === null) continue;
-      if (!RACKS.some((r) => r.name === c.location)) continue;
+      if (!racks.some((r) => r.id === c.location)) continue;
       const k = `${c.location}:${c.level}`;
       stock.set(k, (stock.get(k) ?? 0) + 1);
     }
     return stock;
-  }, [cartons]);
+  }, [cartons, racks]);
 
-  const runoutZones = useMemo(() => {
+  const rackById = useMemo(() => {
+    const m = new Map<string, Rack>();
+    for (const r of racks) m.set(r.id, r);
+    return m;
+  }, [racks]);
+
+  const runoutRacks = useMemo(() => {
     const out = new Set<string>();
     for (const a of alerts) {
-      if (a.kind !== "runout") continue;
-      const zone = zones[a.location] ? a.location : a.location.split("/")[0];
-      if (zones[zone]) out.add(zone);
+      if (a.kind === "runout" && rackById.has(a.location)) out.add(a.location);
     }
     return out;
-  }, [alerts, zones]);
+  }, [alerts, rackById]);
 
   // Delay alerts: stalled trolley ring + label; late-task clock badge.
   const stalled = useMemo(() => {
@@ -95,112 +148,117 @@ export default function FloorMap({
     return out;
   }, [alerts, nowMs]);
 
-  const missingSegments = useMemo(() => {
-    const out: { key: string; from: string; to: string }[] = [];
+  const missingPoints = useMemo(() => {
+    const out: { key: string; at: Pt }[] = [];
     for (const a of alerts) {
       if (a.kind !== "missing") continue;
-      const m = a.text.match(/between (\S+) and (\S+)/);
-      if (m) out.push({ key: a.id, from: m[1], to: m[2] });
+      out.push({ key: a.id, at: resolvePoint(a.location) });
     }
     return out;
-  }, [alerts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alerts, trolleys, rackById]);
 
   function resolvePoint(ref: string): Pt {
     const t = trolleys.find((t) => t.id === ref);
     if (t) return project(t.x, t.y, 1);
-    const zone = ref.split("/")[0];
-    const r = zones[zone];
-    if (r) return project((r[0] + r[1]) / 2, BOARD_H / 2, 1);
-    return project(60, BOARD_H / 2, 1);
+    const r = rackById.get(ref);
+    if (r) return project(r.x, r.y, 1);
+    return project(BOARD_W_CM / 2, BOARD_H_CM / 2, 1);
   }
 
+  // One labelled arrow per open task; labels share the collision registry
+  // with the missing-alert labels so nothing overlaps.
   const openTasks = tasks.filter((t) => t.status === "open" || t.status === "accepted");
+  const labelPlacements = useMemo(() => {
+    const placed: Pt[] = [];
+    const out = new Map<string, { at: Pt; offset: number }>();
+    for (const t of openTasks) {
+      const spot = placeLabel(resolvePoint(t.src), resolvePoint(t.dst), placed);
+      if (spot) out.set(t.id, spot);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTasks, trolleys, rackById]);
+  const missingLabels = useMemo(() => {
+    const placed: Pt[] = [];
+    const out = new Map<string, { start: Pt; at: Pt; offset: number }>();
+    for (const seg of missingPoints) {
+      const start = { sx: seg.at.sx - 9, sy: seg.at.sy - 9 };
+      const spot = placeLabel(start, seg.at, placed);
+      if (spot) out.set(seg.key, { start, ...spot });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingPoints]);
+
+  const boardCorners = poly([
+    project(0, 0, 1),
+    project(BOARD_W_CM, 0, 1),
+    project(BOARD_W_CM, BOARD_H_CM, 1),
+    project(0, BOARD_H_CM, 1),
+  ]);
 
   return (
     <>
       <svg className="map-svg" viewBox={MAP_VIEWBOX} aria-label="Warehouse map">
-        {/* zones */}
-        {Object.entries(zones).map(([name, [x0, x1]]) => {
-          const corners = poly([
-            project(x0, 0, 1),
-            project(x1, 0, 1),
-            project(x1, BOARD_H, 1),
-            project(x0, BOARD_H, 1),
-          ]);
-          const labelPos = project(x0 + 1, BOARD_H - 2, 1);
-          const isRunout = runoutZones.has(name);
-          return (
-            <g key={name}>
-              <polygon
-                points={corners}
-                fill="var(--zone-fill)"
-                stroke={isRunout ? "var(--danger)" : "var(--border)"}
-                strokeWidth={isRunout ? 0.6 : 0.3}
-                className={isRunout ? "pulse-once" : undefined}
-              />
-              <text
-                x={labelPos.sx}
-                y={labelPos.sy + 2}
-                fontSize={3}
-                fontWeight={500}
-                letterSpacing={0.12}
-                fill="var(--zone-label)"
-              >
-                {name}
-              </text>
-            </g>
-          );
-        })}
+        {/* board outline */}
+        <polygon
+          points={boardCorners}
+          fill="var(--surface-sunk)"
+          stroke="var(--border)"
+          strokeWidth={0.5}
+        />
 
-        {/* racks with 3 level bars */}
-        {RACKS.map((rack) => {
-          const corners = poly([
-            project(rack.x0, rack.y0, 1),
-            project(rack.x1, rack.y0, 1),
-            project(rack.x1, rack.y1, 1),
-            project(rack.x0, rack.y1, 1),
-          ]);
-          const frontTopLeft = project(rack.x0, rack.y1, 1);
-          const frontTopRight = project(rack.x1, rack.y1, 1);
-          const faceH = 6;
-          const total = rack.x1 - rack.x0;
-          const stock = [1, 2, 3].reduce((acc, lvl) => acc + (levelStock.get(`${rack.name}:${lvl}`) ?? 0), 0);
-          const rate = forecastByZone[rack.name] ?? 0;
-          const barH = 1.5;
-          const gap = 0.35;
-          const y0 = frontTopLeft.sy + 0.7;
+        {/* racks at their live positions, with 3 level bars */}
+        {racks.map((rack) => {
+          const x0 = rack.x - RACK_HALF_W;
+          const x1 = rack.x + RACK_HALF_W;
+          const y0 = rack.y - RACK_HALF_D;
+          const y1 = rack.y + RACK_HALF_D;
+          const corners = poly([project(x0, y0, 1), project(x1, y0, 1), project(x1, y1, 1), project(x0, y1, 1)]);
+          const frontTopLeft = project(x0, y1, 1);
+          const frontTopRight = project(x1, y1, 1);
+          const total = x1 - x0;
+          const stock = [1, 2, 3].reduce((acc, lvl) => acc + (levelStock.get(`${rack.id}:${lvl}`) ?? 0), 0);
+          const rate = forecastByRack[rack.id] ?? 0;
+          const isRunout = runoutRacks.has(rack.id);
+          const barH = 1.6;
+          const gap = 0.4;
+          const yTop = frontTopLeft.sy + 0.8;
+          const namePos = project((x0 + x1) / 2, y0, 1);
           return (
             <g
-              key={rack.name}
+              key={rack.id}
               role="button"
               tabIndex={0}
-              aria-label={`${rack.name} rack, ${stock} cartons`}
-              onClick={() => onSelectRack(rack.name)}
+              aria-label={`${rack.id} rack, ${stock} cartons`}
+              onClick={() => onSelectRack(rack.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  onSelectRack(rack.name);
+                  onSelectRack(rack.id);
                 }
               }}
               style={{ cursor: "pointer" }}
             >
-              <title>{`${rack.name} rack`}</title>
+              <title>{rack.id}</title>
               <polygon points={corners} fill="var(--rack)" stroke="var(--border)" strokeWidth={0.3} />
               <polygon
-                points={`${frontTopLeft.sx},${frontTopLeft.sy} ${frontTopRight.sx},${frontTopRight.sy} ${frontTopRight.sx},${frontTopRight.sy + faceH} ${frontTopLeft.sx},${frontTopLeft.sy + faceH}`}
+                points={`${frontTopLeft.sx},${frontTopLeft.sy} ${frontTopRight.sx},${frontTopRight.sy} ${frontTopRight.sx},${frontTopRight.sy + FACE_H} ${frontTopLeft.sx},${frontTopLeft.sy + FACE_H}`}
                 fill="var(--rack)"
-                stroke="var(--border)"
-                strokeWidth={0.3}
+                stroke={isRunout ? "var(--danger)" : "var(--border)"}
+                strokeWidth={isRunout ? 0.6 : 0.3}
+                className={isRunout ? "pulse-once" : undefined}
               />
               {[3, 2, 1].map((lvl, i) => {
-                const n = levelStock.get(`${rack.name}:${lvl}`) ?? 0;
-                const by = y0 + i * (barH + gap);
+                const n = levelStock.get(`${rack.id}:${lvl}`) ?? 0;
+                const by = yTop + i * (barH + gap);
                 return (
                   <g key={lvl}>
                     <rect
-                      x={frontTopLeft.sx + 1}
+                      x={frontTopLeft.sx + 1.2}
                       y={by}
-                      width={total - 2}
+                      width={total - 2.4}
                       height={barH}
                       rx={0.4}
                       fill={barFill(n, rate)}
@@ -208,21 +266,33 @@ export default function FloorMap({
                       strokeWidth={0.2}
                     />
                     <text
-                      x={frontTopRight.sx + 1.5}
-                      y={by + barH - 0.1}
-                      fontSize={2.4}
-                      fill="var(--zone-label)"
+                      x={frontTopRight.sx - 1.6}
+                      y={by + barH - 0.15}
+                      textAnchor="end"
+                      fontSize={1.5}
+                      fill="var(--ink-muted)"
+                      style={{ pointerEvents: "none" }}
                     >
                       L{lvl}
                     </text>
                   </g>
                 );
               })}
-              {highlightIds.has(rack.name) && (
+              <text
+                x={namePos.sx}
+                y={namePos.sy - 1.2}
+                textAnchor="middle"
+                fontSize={3}
+                fontWeight={600}
+                fill="var(--ink)"
+              >
+                {rack.id.replace("RACK-", "Rack ")}
+              </text>
+              {highlightIds.has(rack.id) && (
                 <circle
                   cx={(frontTopLeft.sx + frontTopRight.sx) / 2}
-                  cy={y0 + 2.5}
-                  r={10}
+                  cy={yTop + 2.5}
+                  r={9}
                   fill="var(--primary-tint)"
                   opacity={0.85}
                 />
@@ -231,33 +301,39 @@ export default function FloorMap({
           );
         })}
 
-        {/* task arrows: applied tasks draw dashed arrows from src to dst */}
-        {openTasks.map((t) => (
-          <Route
-            key={t.id}
-            from={resolvePoint(t.src)}
-            to={resolvePoint(t.dst)}
-            label={t.sku ? `${t.qty} × ${t.sku.split("-")[0]}` : undefined}
-          />
-        ))}
-
-        {/* missing segments: solid red line between src and dst */}
-        {missingSegments.map((seg) => {
-          const from = resolvePoint(seg.from);
-          const to = resolvePoint(seg.to);
-          const mid = { sx: (from.sx + to.sx) / 2, sy: (from.sy + to.sy) / 2 };
+        {/* task arrows: every open task draws a labelled arrow src -> dst */}
+        {openTasks.map((t) => {
+          const from = resolvePoint(t.src);
+          const to = resolvePoint(t.dst);
+          const spot = labelPlacements.get(t.id);
           return (
-            <g key={seg.key}>
-              <line x1={from.sx} y1={from.sy} x2={to.sx} y2={to.sy} stroke="var(--danger)" strokeWidth={0.6} />
-              <polygon
-                points={`${mid.sx},${mid.sy - 1.6} ${mid.sx + 1.6},${mid.sy + 1.1} ${mid.sx - 1.6},${mid.sy + 1.1}`}
-                fill="var(--danger)"
-              />
-            </g>
+            <Route
+              key={t.id}
+              from={from}
+              to={to}
+              label={spot ? taskLabel(t) : undefined}
+              labelOffset={spot?.offset}
+            />
           );
         })}
 
-        {/* search route: dashed path from STAGING to the first result */}
+        {/* missing cartons: solid red arrow onto the location, labelled */}
+        {missingPoints.map((seg) => {
+          const m = missingLabels.get(seg.key);
+          return (
+            <Route
+              key={seg.key}
+              from={m ? m.start : { sx: seg.at.sx - 9, sy: seg.at.sy - 9 }}
+              to={seg.at}
+              dashed={false}
+              color="var(--danger)"
+              label={m ? "missing" : undefined}
+              labelOffset={m?.offset}
+            />
+          );
+        })}
+
+        {/* search route: dashed path from the board centre to the first result */}
         {extraRoute && <Route from={extraRoute.from} to={extraRoute.to} dashed />}
 
         {/* trolleys (top layer) */}

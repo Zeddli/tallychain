@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { apiPost } from "../api";
-import { fmtRM } from "../format";
+import { fmtPlace, fmtRM } from "../format";
 import { store } from "../state";
 import type { PlanState } from "../state";
 
@@ -52,7 +52,7 @@ export default function StrategyPanel({ planState }: { planState: PlanState | nu
         {plan.actions.map((t, i) => (
           <li key={t.id ?? i} style={{ fontSize: "var(--t-body-size)", lineHeight: "var(--t-body-lh)" }}>
             {ACTION_VERB[t.kind]} {t.sku ? `${t.qty} × ${t.sku} ` : ""}
-            {t.src} → {t.dst}
+            {fmtPlace(t.src)} → {fmtPlace(t.dst)}
             {plan.reasons[i] && (
               <div className="t-small" style={{ color: "var(--ink-muted)" }}>
                 {plan.reasons[i]}

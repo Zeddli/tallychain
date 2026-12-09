@@ -9,6 +9,7 @@ import type {
   Alert,
   Carton,
   ForecastEntry,
+  Rack,
   Snapshot,
   StrategyPlan,
   Task,
@@ -21,7 +22,7 @@ export type ConnStatus = "connecting" | "live" | "paused";
 export interface MoveEntry {
   tsMs: number;
   sku: string;
-  srcLabel: string; // "FORWARD/L2" style when the carton had a level
+  srcLabel: string; // "RACK-A/L2" style when the carton had a level
   dst: string;
   markerId: number;
 }
@@ -114,11 +115,11 @@ class TallyStore {
     this.lastUpdateMs = Date.now();
     if (msg.type === "snapshot") {
       this.data = {
+        racks: msg.racks,
         trolleys: msg.trolleys,
         cartons: msg.cartons,
         alerts: msg.alerts,
         tasks: msg.tasks,
-        zones: msg.zones,
       };
       this.prevCartons = new Map(msg.cartons.map((c) => [c.marker_id, c]));
       const wasPaused = this.status === "paused";
@@ -205,4 +206,4 @@ export function useTally(): TallyStore {
   return store;
 }
 
-export type { Alert, Carton, ForecastEntry, Snapshot, Task, Trolley };
+export type { Alert, Carton, ForecastEntry, Rack, Snapshot, Task, Trolley };

@@ -6,22 +6,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, Clock, WifiOff } from "lucide-react";
 import { apiPost } from "../api";
-import { fmtSeconds } from "../format";
+import { fmtPlace, fmtSeconds } from "../format";
 import { store, useTally } from "../state";
-import type { Trolley as TrolleyState } from "../types";
+import type { Rack, Trolley as TrolleyState } from "../types";
 
 type Phase = "start" | "waiting" | "done-flash";
 
 const BOARD_W = 120;
 const BOARD_H = 75;
-
-const ZONES: [string, number, number][] = [
-  ["RESERVE", 0, 24],
-  ["FORWARD", 24, 48],
-  ["AISLE", 48, 84],
-  ["STAGING", 84, 104],
-  ["DISPATCH", 104, 120],
-];
+/* rack footprint in cm (mirrors FloorMap) */
+const RACK_HALF_W = 13;
+const RACK_HALF_D = 7;
 
 function beep(audio: AudioContext | null) {
   if (audio === null) return;
@@ -38,30 +33,60 @@ function beep(audio: AudioContext | null) {
   }
 }
 
-function zoneCentreX(zone: string): number {
-  const z = ZONES.find(([name]) => name === zone);
-  return z ? (z[1] + z[2]) / 2 : BOARD_W / 2;
-}
-
-function pointFor(ref: string, trolleys: TrolleyState[]): { x: number; y: number } {
+function pointFor(ref: string, trolleys: TrolleyState[], racks: Rack[]): { x: number; y: number } {
   const t = trolleys.find((t) => t.id === ref);
   if (t) return { x: t.x, y: t.y };
-  const zone = ref.split("/")[0];
-  if (ZONES.some(([name]) => name === zone)) return { x: zoneCentreX(zone), y: BOARD_H / 2 };
+  const r = racks.find((r) => r.id === ref);
+  if (r) return { x: r.x, y: r.y };
   return { x: BOARD_W / 2, y: BOARD_H / 2 };
 }
 
-/* Flat top-down mini map with the route from src to dst. */
-function MiniMap({ src, dst, trolleys }: { src: string; dst: string; trolleys: TrolleyState[] }) {
-  const from = pointFor(src, trolleys);
-  const to = pointFor(dst, trolleys);
+/* Flat top-down mini map with the board outline, the two racks and the
+   route from src to dst. */
+function MiniMap({
+  src,
+  dst,
+  trolleys,
+  racks,
+}: {
+  src: string;
+  dst: string;
+  trolleys: TrolleyState[];
+  racks: Rack[];
+}) {
+  const from = pointFor(src, trolleys, racks);
+  const to = pointFor(dst, trolleys, racks);
   return (
     <svg className="mini-map" viewBox={`-4 -4 ${BOARD_W + 8} ${BOARD_H + 8}`} aria-hidden="true">
-      {ZONES.map(([name, x0, x1]) => (
-        <g key={name}>
-          <rect x={x0} y={0} width={x1 - x0} height={BOARD_H} fill="var(--zone-fill)" stroke="var(--border)" strokeWidth={0.5} />
-          <text x={x0 + 1.5} y={BOARD_H - 3} fontSize={4} fontWeight={500} fill="var(--zone-label)">
-            {name}
+      <rect
+        x={0}
+        y={0}
+        width={BOARD_W}
+        height={BOARD_H}
+        fill="var(--surface-sunk)"
+        stroke="var(--border)"
+        strokeWidth={0.8}
+      />
+      {racks.map((r) => (
+        <g key={r.id}>
+          <rect
+            x={r.x - RACK_HALF_W}
+            y={r.y - RACK_HALF_D}
+            width={RACK_HALF_W * 2}
+            height={RACK_HALF_D * 2}
+            fill="var(--rack)"
+            stroke="var(--border)"
+            strokeWidth={0.6}
+          />
+          <text
+            x={r.x}
+            y={r.y - RACK_HALF_D - 1.5}
+            textAnchor="middle"
+            fontSize={4}
+            fontWeight={600}
+            fill="var(--ink)"
+          >
+            {fmtPlace(r.id)}
           </text>
         </g>
       ))}
@@ -88,6 +113,7 @@ export default function Runner() {
 
   const tasks = tally.data?.tasks ?? [];
   const trolleys = tally.data?.trolleys ?? [];
+  const racks = tally.data?.racks ?? [];
 
   // Runnable work: fetch/move/check/rebalance that is open, or accepted by me.
   const runnable = useMemo(
@@ -204,9 +230,9 @@ export default function Runner() {
             </span>
           </div>
           <div className="t-display">{skuLine || current.kind}</div>
-          <div className="t-title">from {current.src}</div>
-          <div className="t-title">to {current.dst}</div>
-          <MiniMap src={current.src} dst={current.dst} trolleys={trolleys} />
+          <div className="t-title">from {fmtPlace(current.src)}</div>
+          <div className="t-title">to {fmtPlace(current.dst)}</div>
+          <MiniMap src={current.src} dst={current.dst} trolleys={trolleys} racks={racks} />
           {queuedMore > 0 && (
             <div className="t-small" style={{ color: "var(--ink-muted)" }}>
               +{queuedMore} more after this

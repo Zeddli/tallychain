@@ -24,7 +24,15 @@ export function fmtSeconds(s: number): string {
   return `${Math.floor(s / 60)} min`;
 }
 
-/* "FORWARD · Level 2" — zone uppercase, level in words. */
-export function fmtLocation(zone: string, level?: number | null): string {
-  return level != null ? `${zone} · Level ${level}` : zone;
+/* "Rack A · Level 2" — rack in words, level in words. */
+export function fmtLocation(rackId: string, level?: number | null): string {
+  return level != null ? `${fmtPlace(rackId)} · Level ${level}` : fmtPlace(rackId);
+}
+
+/* Backend ids to spoken words: "RACK-A" -> "Rack A", "FLOOR" -> "the floor". */
+export function fmtPlace(ref: string): string {
+  if (ref === "RACK-A") return "Rack A";
+  if (ref === "RACK-B") return "Rack B";
+  if (ref === "FLOOR") return "the floor";
+  return ref;
 }
