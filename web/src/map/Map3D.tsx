@@ -632,6 +632,18 @@ function Trolley3D({
   const stackBounce = useRef(1);
   const prevCartonIds = useRef<string>("");
   const [tx, , tz] = to3D(board, trolley.x, trolley.y);
+  // face the direction of travel: heading from the motion vector between
+  // successive targets, eased in useFrame so the trolley turns smoothly
+  const desiredRot = useRef<number | null>(null);
+  const prevTarget = useRef({ x: tx, z: tz });
+  useEffect(() => {
+    const dx = tx - prevTarget.current.x;
+    const dz = tz - prevTarget.current.z;
+    if (Math.hypot(dx, dz) > 1.5) {
+      desiredRot.current = Math.atan2(dx, dz);
+    }
+    prevTarget.current = { x: tx, z: tz };
+  }, [tx, tz]);
   useEffect(() => {
     target.current.set(tx, 0, tz);
     // snap on mount, lerp afterwards
@@ -657,6 +669,12 @@ function Trolley3D({
     if (!reduced && !ghost && Math.abs(dz) > 0.001) {
       const spin = dz / T_WHEEL_R;
       for (const w of wheels.current) if (w) w.rotation.y += spin;
+    }
+    // ease the heading toward the direction of travel (shortest arc)
+    if (!reduced && !ghost && desiredRot.current !== null) {
+      let diff = desiredRot.current - g.rotation.y;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      g.rotation.y += diff * Math.min(1, delta / 0.25);
     }
     // carton drop-in tween (see stackBounce)
     const st = stack.current;

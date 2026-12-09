@@ -22,7 +22,7 @@ import time
 import cv2
 import numpy as np
 
-from backend.app import calibration, config
+from backend.app import calibration, config, layouts
 from backend.app.models import Observation
 from vision import board, rack_view, scale
 
@@ -31,6 +31,22 @@ HOMOGRAPHY_EVERY_N_FRAMES = 30
 SCALE_PERSIST_MIN_CHANGE = 0.02  # persist px_per_cm after >2% change
 FRAME_POST_INTERVAL_S = 0.1  # ~10 fps: latest JPEG -> backend relay (/camera/stream)
 FRAME_MAX_WIDTH = 960  # downscale before posting (the relay serves browsers)
+FLOOR_FETCH_INTERVAL_S = 5.0  # re-read the active floor size from the backend
+
+
+def _fetch_floor(client, api: str, previous: dict) -> dict:
+    """The active floor size in cm from GET /state (layouts.py, switched by
+    POST /floor/regenerate). Trolley observations are normalised to it."""
+    if client is None:
+        return previous
+    try:
+        r = client.get(f"{api}/state")
+        floor = r.json().get("floor")
+        if isinstance(floor, dict) and floor.get("w") and floor.get("h"):
+            return {"w": float(floor["w"]), "h": float(floor["h"])}
+    except Exception:
+        pass
+    return previous
 
 
 def tuned_params() -> cv2.aruco.DetectorParameters:
@@ -116,7 +132,9 @@ def _floor_detections(
     H,
     ts: float,
 ) -> list[Observation]:
-    points = board.dedupe([(mid, x, y) for mid, x, y, _side in detections])
+    points = board.dedupe(
+        [(mid, x, y) for mid, x, y, _side in detections if mid not in config.TROLLEY_MARKERS]
+    )
     obs: list[Observation] = []
     for mid, px, py in points:
         if H is not None:
@@ -134,6 +152,28 @@ def _floor_detections(
                 conf=1.0,  # vision has no per-marker score; occlusion logic lowers it later
                 source="cctv",
             )
+        )
+    return obs
+
+
+def _trolley_observations(
+    detections: list[tuple[int, float, float, float]],
+    frame_w: float,
+    frame_h: float,
+    floor: dict,
+    ts: float,
+) -> list[Observation]:
+    """Trolley markers ride the floor plan itself: their pixel position is
+    normalised to the frame size (x/w * floor_w, y/h * floor_h), so they
+    follow the camera even without a px_per_cm scale."""
+    obs: list[Observation] = []
+    for mid, px, py, _side in detections:
+        if mid not in config.TROLLEY_MARKERS:
+            continue
+        x = px / frame_w * floor["w"]
+        y = py / frame_h * floor["h"]
+        obs.append(
+            Observation(ts=ts, marker_id=mid, x=round(x, 2), y=round(y, 2), conf=1.0, source="cctv")
         )
     return obs
 
@@ -206,6 +246,10 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
     initial = calibration.load_vision().get("px_per_cm")
     px_scale = scale.PixelScale(initial=float(initial) if initial else None)
     last_scale_posted: float | None = None
+    # active floor size (layout) from the backend; refreshed every 5 s and
+    # used to normalise trolley marker positions
+    floor = layouts.get(0)["floor"]
+    last_floor_fetch = 0.0
     try:
         while True:
             start = time.monotonic()
@@ -221,6 +265,9 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                     detections, time.time(), _calibrated_lines()
                 )
             else:
+                if time.monotonic() - last_floor_fetch >= FLOOR_FETCH_INTERVAL_S:
+                    last_floor_fetch = time.monotonic()
+                    floor = _fetch_floor(client, api, floor)
                 # optional legacy mode: homography when all 4 corners are seen
                 if H is None or frame_no % HOMOGRAPHY_EVERY_N_FRAMES == 1:
                     corners_px = {
@@ -240,6 +287,9 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                     # POST /floor/regenerate, which reuses the latest frame
                     # plus the px_per_cm persisted here.
                 obs = _floor_detections(detections, px_scale, H, time.time())
+                # trolleys are normalised to the frame, not to px_per_cm
+                h_px, w_px = frame.shape[:2]
+                obs = _trolley_observations(detections, w_px, h_px, floor, time.time()) + obs
             if obs:
                 payload = [
                     {
