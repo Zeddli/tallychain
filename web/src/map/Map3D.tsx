@@ -1,21 +1,23 @@
 /* Real 3D warehouse view styled after docs/design/reference-floorplan.png:
    neutral greyscale models with kraft cardboard cartons, colour reserved
    for exceptions (orange = stalled/low, red = runout/missing). 1 unit = 1 cm;
-   the board (120 x 75) is centred on the origin: scene X = board x - 60,
-   scene Z = board y - 37.5, Y = up. Camera presets "3D" (default angled),
+   the floor plan (from /state "floor": overhead frame / marker scale,
+   fallback 120 x 75) is centred on the origin: scene X = floor x - w/2,
+   scene Z = floor y - h/2, Y = up. Camera presets "3D" (default angled),
    "Top" (straight down) and "Reset" snap back.
 
    Layers: light floor with a subtle grid -> racks (dark metal uprights with
-   hole marks, cross bracing, 3 shelf decks with front beams, 5 slots per
-   level divided by panels, kraft cartons with tape + SKU label patches) ->
-   task arcs + missing marks on the floor -> trolleys (rimmed deck, lower
-   shelf, 4 swivel casters, tubular handle, carton stack; wheels spin and a
-   dust trail follows while moving, orange outline box when stalled, greyed
-   out when last seen). Callouts are leader lines to uppercase side tags
-   (e.g. "LOW STOCK · RACK A", "STALLED · T2") instead of text above objects.
-   Repeated parts render through drei <Instances> so the scene stays smooth.
-   Colour tokens are mirrored as hex constants (three.js cannot read CSS
-   variables). */
+   hole marks, cross bracing, one shelf deck per level with front beams, 5
+   slots per level divided by panels, kraft cartons with tape + SKU label
+   patches) -> task arcs + missing marks on the floor -> trolleys (rimmed
+   deck, lower shelf, 4 swivel casters, tubular handle, carton stack; wheels
+   spin and a dust trail follows while moving, orange outline box when
+   stalled, greyed out when last seen). Racks are drawn at the position and
+   footprint calibrated in /setup. Callouts are leader lines to uppercase
+   side tags (e.g. "LOW STOCK · RACK A", "STALLED · T2") instead of text
+   above objects. Repeated parts render through drei <Instances> so the
+   scene stays smooth. Colour tokens are mirrored as hex constants (three.js
+   cannot read CSS variables). */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
@@ -26,17 +28,18 @@ import { fmtSeconds } from "../format";
 import type {
   Alert,
   Carton,
+  FloorSize,
   Rack,
   Task,
   Trolley as TrolleyState,
 } from "../types";
 
-/* ---- board / scale (mirrors backend/app/config.py + projection.ts) ---- */
+/* ---- floor / scale (from /state "floor"; mirrors backend/app/config.py) ---- */
 
-const BOARD_W = 120;
-const BOARD_H = 75;
-function to3D(x: number, y: number): [number, number, number] {
-  return [x - BOARD_W / 2, 0, y - BOARD_H / 2];
+const FALLBACK_FLOOR: FloorSize = { w: 120, h: 75 };
+type Board = FloorSize;
+function to3D(board: Board, x: number, y: number): [number, number, number] {
+  return [x - board.w / 2, 0, y - board.h / 2];
 }
 type Vec3 = [number, number, number];
 
@@ -150,23 +153,23 @@ function Rig({ view, reduced }: { view: { name: ViewName; n: number }; reduced: 
   );
 }
 
-/* ---- floor: the 120 x 75 board with a subtle grid ---- */
+/* ---- floor: the calibrated floor plan with a subtle grid ---- */
 
-function Floor() {
+function Floor({ board }: { board: Board }) {
   return (
     <group>
-      {/* frame slightly larger than the board = the board outline */}
+      {/* frame slightly larger than the floor = the floor outline */}
       <mesh receiveShadow rotation-x={-Math.PI / 2} position={[0, -0.06, 0]}>
-        <planeGeometry args={[BOARD_W + 6, BOARD_H + 6]} />
+        <planeGeometry args={[board.w + 6, board.h + 6]} />
         <meshStandardMaterial color={C.border} />
       </mesh>
       <mesh receiveShadow rotation-x={-Math.PI / 2}>
-        <planeGeometry args={[BOARD_W, BOARD_H]} />
+        <planeGeometry args={[board.w, board.h]} />
         <meshStandardMaterial color={C.floor} />
       </mesh>
       <Grid
         position={[0, 0.02, 0]}
-        args={[BOARD_W, BOARD_H]}
+        args={[board.w, board.h]}
         cellSize={10}
         cellThickness={0.6}
         cellColor={C.gridCell}
@@ -239,22 +242,18 @@ function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: bool
   );
 }
 
-/* ---- warehouse racking: dark perforated uprights, cross bracing, 3 shelf
-   decks with front stock beams, 5 visible slots per level. One shared set of
-   instanced meshes for every rack on the board. ---- */
+/* ---- warehouse racking: dark perforated uprights, cross bracing, one shelf
+   deck per level with front stock beams, 5 visible slots per level. One
+   shared set of instanced meshes for every rack. Racks sit at their
+   calibrated position with their calibrated footprint (fallback 30 x 14). ---- */
 
-const RACK_W = 30;
-const RACK_D = 14;
+const RACK_W_FALLBACK = 30;
+const RACK_D_FALLBACK = 14;
 const POST_H = 46;
-const SHELF_YS = [6, 21, 36]; // level 1..3, bottom shelf lowest
+const SHELF_YS = [6, 21, 36]; // level 1..3, bottom shelf lowest (4 levels land with the rack-camera step)
 const SLOTS = 5;
-const SLOT_W = (RACK_W - 2) / SLOTS; // inner width minus the two end panels
 const CART = { W: 5, H: 8, D: 10 }; // carton in a slot
 const HOLE_YS = [9, 18, 27, 36]; // perforation marks along the uprights
-const ANG_BACK = Math.atan(RACK_W / POST_H); // back-face X brace tilt
-const L_BACK = Math.hypot(RACK_W, POST_H);
-const ANG_SIDE = Math.atan(RACK_D / POST_H); // side-face X brace tilt
-const L_SIDE = Math.hypot(RACK_D, POST_H);
 
 interface PartSpec {
   p: Vec3;
@@ -266,10 +265,12 @@ function RackStruct({
   racks,
   cartons,
   forecastByRack,
+  board,
 }: {
   racks: Rack[];
   cartons: Carton[];
   forecastByRack: Record<string, number>;
+  board: Board;
 }) {
   const specs = useMemo(() => {
     const posts: PartSpec[] = [];
@@ -281,8 +282,15 @@ function RackStruct({
     const dividers: PartSpec[] = [];
     const bodies: CartonSpec[] = [];
     for (const rack of racks) {
-      const [px, , pz] = to3D(rack.x, rack.y);
+      const [px, , pz] = to3D(board, rack.x, rack.y);
       const rate = forecastByRack[rack.id] ?? 0;
+      const RACK_W = rack.w ?? RACK_W_FALLBACK;
+      const RACK_D = rack.h ?? RACK_D_FALLBACK;
+      const SLOT_W = (RACK_W - 2) / SLOTS; // inner width minus the two end panels
+      const ANG_BACK = Math.atan(RACK_W / POST_H); // back-face X brace tilt
+      const L_BACK = Math.hypot(RACK_W, POST_H);
+      const ANG_SIDE = Math.atan(RACK_D / POST_H); // side-face X brace tilt
+      const L_SIDE = Math.hypot(RACK_D, POST_H);
       // 4 uprights with perforation marks
       for (const [ox, oz] of [
         [-1, -1],
@@ -317,7 +325,7 @@ function RackStruct({
         if (list) list.push(c);
         else byLevel.set(lvl, [c]);
       }
-      for (let lvl = 1; lvl <= 3; lvl++) {
+      for (let lvl = 1; lvl <= SHELF_YS.length; lvl++) {
         const y = SHELF_YS[lvl - 1];
         decks.push({ p: [px, y, pz], s: [RACK_W, 1.2, RACK_D] });
         const list = (byLevel.get(lvl) ?? [])
@@ -433,6 +441,7 @@ function RackHit({
   rate,
   runout,
   highlighted,
+  board,
   onSelectRack,
 }: {
   rack: Rack;
@@ -440,10 +449,13 @@ function RackHit({
   rate: number;
   runout: boolean;
   highlighted: boolean;
+  board: Board;
   onSelectRack: (id: string) => void;
 }) {
   const { over, out } = usePointerCursor();
-  const [px, , pz] = to3D(rack.x, rack.y);
+  const [px, , pz] = to3D(board, rack.x, rack.y);
+  const rackW = rack.w ?? RACK_W_FALLBACK;
+  const rackD = rack.h ?? RACK_D_FALLBACK;
   const total = useMemo(
     () => cartons.filter((c) => !c.missing && c.location === rack.id).length,
     [cartons, rack.id]
@@ -473,7 +485,7 @@ function RackHit({
         onPointerOver={over}
         onPointerOut={out}
       >
-        <boxGeometry args={[RACK_W + 2, POST_H, RACK_D + 2]} />
+        <boxGeometry args={[rackW + 2, POST_H, rackD + 2]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
       {highlighted && (
@@ -595,6 +607,7 @@ function Trolley3D({
   selected,
   highlighted,
   reduced,
+  board,
   onSelectTrolley,
 }: {
   trolley: TrolleyState;
@@ -605,6 +618,7 @@ function Trolley3D({
   selected: boolean;
   highlighted: boolean;
   reduced: boolean;
+  board: Board;
   onSelectTrolley: (id: string) => void;
 }) {
   const { over, out } = usePointerCursor();
@@ -612,7 +626,7 @@ function Trolley3D({
   const target = useRef(new THREE.Vector3());
   const prevPos = useRef(new THREE.Vector3());
   const wheels = useRef<THREE.Mesh[]>([]);
-  const [tx, , tz] = to3D(trolley.x, trolley.y);
+  const [tx, , tz] = to3D(board, trolley.x, trolley.y);
   useEffect(() => {
     target.current.set(tx, 0, tz);
     // snap on mount, lerp afterwards
@@ -796,9 +810,9 @@ function Trolley3D({
 
 /* ---- floor arcs: task arrows and missing marks ---- */
 
-function arcPoints(from: { x: number; y: number }, to: { x: number; y: number }): THREE.Vector3[] {
-  const a = new THREE.Vector3(...to3D(from.x, from.y)).setY(0.3);
-  const b = new THREE.Vector3(...to3D(to.x, to.y)).setY(0.3);
+function arcPoints(board: Board, from: { x: number; y: number }, to: { x: number; y: number }): THREE.Vector3[] {
+  const a = new THREE.Vector3(...to3D(board, from.x, from.y)).setY(0.3);
+  const b = new THREE.Vector3(...to3D(board, to.x, to.y)).setY(0.3);
   const dir = b.clone().sub(a);
   const len = dir.length() || 1;
   const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(Math.min(12, len * 0.15));
@@ -810,12 +824,14 @@ function TaskArc({
   task,
   from,
   to,
+  board,
 }: {
   task: Task;
   from: { x: number; y: number };
   to: { x: number; y: number };
+  board: Board;
 }) {
-  const points = useMemo(() => arcPoints(from, to), [from.x, from.y, to.x, to.y]);
+  const points = useMemo(() => arcPoints(board, from, to), [board, from.x, from.y, to.x, to.y]);
   return (
     <>
       <Line points={points} color={C.primary} lineWidth={2.5} dashed dashSize={2.5} gapSize={1.8} />
@@ -826,14 +842,14 @@ function TaskArc({
   );
 }
 
-function MissingMark({ at }: { at: { x: number; y: number } }) {
+function MissingMark({ at, board }: { at: { x: number; y: number }; board: Board }) {
   const points = useMemo(() => {
-    const end = new THREE.Vector3(...to3D(at.x, at.y)).setY(0.4);
-    const startX = Math.max(0, Math.min(BOARD_W, at.x - 14));
-    const startY = Math.max(0, Math.min(BOARD_H, at.y - 14));
-    const start = new THREE.Vector3(...to3D(startX, startY)).setY(0.4);
+    const end = new THREE.Vector3(...to3D(board, at.x, at.y)).setY(0.4);
+    const startX = Math.max(0, Math.min(board.w, at.x - 14));
+    const startY = Math.max(0, Math.min(board.h, at.y - 14));
+    const start = new THREE.Vector3(...to3D(board, startX, startY)).setY(0.4);
     return [start, end];
-  }, [at.x, at.y]);
+  }, [at.x, at.y, board]);
   const mid = points[0].clone().add(points[1]).multiplyScalar(0.5);
   return (
     <>
@@ -858,7 +874,9 @@ interface Props {
   forecastByRack: Record<string, number>;
   selectedTrolleyId: string | null;
   highlightIds: Set<string>;
-  /* dashed search route (board centre -> first search result), board cm */
+  /* floor plan size in cm from /state "floor" (overhead frame / marker scale) */
+  floor?: FloorSize | null;
+  /* dashed search route (floor centre -> first search result), floor cm */
   extraRoute?: { from: { x: number; y: number }; to: { x: number; y: number } } | null;
   onSelectTrolley: (id: string) => void;
   onSelectRack: (id: string) => void;
@@ -875,10 +893,12 @@ export default function Map3D({
   forecastByRack,
   selectedTrolleyId,
   highlightIds,
+  floor,
   extraRoute,
   onSelectTrolley,
   onSelectRack,
 }: Props) {
+  const board: Board = floor ?? FALLBACK_FLOOR;
   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "3d", n: 0 });
   const reduced = useMemo(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -926,7 +946,7 @@ export default function Map3D({
     if (t) return { x: t.x, y: t.y };
     const r = rackById.get(ref);
     if (r) return { x: r.x, y: r.y };
-    return { x: BOARD_W / 2, y: BOARD_H / 2 };
+    return { x: board.w / 2, y: board.h / 2 };
   }
 
   function setPreset(name: ViewName) {
@@ -953,8 +973,8 @@ export default function Map3D({
           shadow-bias={-0.0005}
         />
         <Rig view={view} reduced={reduced} />
-        <Floor />
-        <RackStruct racks={racks} cartons={cartons} forecastByRack={forecastByRack} />
+        <Floor board={board} />
+        <RackStruct racks={racks} cartons={cartons} forecastByRack={forecastByRack} board={board} />
         {racks.map((r) => (
           <RackHit
             key={r.id}
@@ -963,17 +983,18 @@ export default function Map3D({
             rate={forecastByRack[r.id] ?? 0}
             runout={alerts.some((a) => a.kind === "runout" && a.location === r.id)}
             highlighted={highlightIds.has(r.id)}
+            board={board}
             onSelectRack={onSelectRack}
           />
         ))}
         {openTasks.map((t) => (
-          <TaskArc key={t.id} task={t} from={boardPoint(t.src)} to={boardPoint(t.dst)} />
+          <TaskArc key={t.id} task={t} from={boardPoint(t.src)} to={boardPoint(t.dst)} board={board} />
         ))}
         {extraRoute && (
           <Line
             points={[
-              new THREE.Vector3(...to3D(extraRoute.from.x, extraRoute.from.y)).setY(0.3),
-              new THREE.Vector3(...to3D(extraRoute.to.x, extraRoute.to.y)).setY(0.3),
+              new THREE.Vector3(...to3D(board, extraRoute.from.x, extraRoute.from.y)).setY(0.3),
+              new THREE.Vector3(...to3D(board, extraRoute.to.x, extraRoute.to.y)).setY(0.3),
             ]}
             color={C.primary}
             lineWidth={2}
@@ -983,7 +1004,7 @@ export default function Map3D({
           />
         )}
         {missingAlerts.map((a) => (
-          <MissingMark key={a.id} at={boardPoint(a.location)} />
+          <MissingMark key={a.id} at={boardPoint(a.location)} board={board} />
         ))}
         {trolleys.map((t) => (
           <Trolley3D
@@ -996,6 +1017,7 @@ export default function Map3D({
             selected={selectedTrolleyId === t.id}
             highlighted={highlightIds.has(t.id)}
             reduced={reduced}
+            board={board}
             onSelectTrolley={onSelectTrolley}
           />
         ))}

@@ -12,11 +12,9 @@ import type { Rack, Trolley as TrolleyState } from "../types";
 
 type Phase = "start" | "waiting" | "done-flash";
 
-const BOARD_W = 120;
-const BOARD_H = 75;
-/* rack footprint in cm (mirrors FloorMap) */
-const RACK_HALF_W = 13;
-const RACK_HALF_D = 7;
+/* floor plan fallback size in cm (/state "floor" overrides it) */
+const FALLBACK_W = 120;
+const FALLBACK_H = 75;
 
 function beep(audio: AudioContext | null) {
   if (audio === null) return;
@@ -33,63 +31,74 @@ function beep(audio: AudioContext | null) {
   }
 }
 
-function pointFor(ref: string, trolleys: TrolleyState[], racks: Rack[]): { x: number; y: number } {
+function pointFor(
+  ref: string,
+  trolleys: TrolleyState[],
+  racks: Rack[],
+  floor: { w: number; h: number }
+): { x: number; y: number } {
   const t = trolleys.find((t) => t.id === ref);
   if (t) return { x: t.x, y: t.y };
   const r = racks.find((r) => r.id === ref);
   if (r) return { x: r.x, y: r.y };
-  return { x: BOARD_W / 2, y: BOARD_H / 2 };
+  return { x: floor.w / 2, y: floor.h / 2 };
 }
 
-/* Flat top-down mini map with the board outline, the two racks and the
+/* Flat top-down mini map with the floor outline, the racks and the
    route from src to dst. */
 function MiniMap({
   src,
   dst,
   trolleys,
   racks,
+  floor,
 }: {
   src: string;
   dst: string;
   trolleys: TrolleyState[];
   racks: Rack[];
+  floor: { w: number; h: number };
 }) {
-  const from = pointFor(src, trolleys, racks);
-  const to = pointFor(dst, trolleys, racks);
+  const from = pointFor(src, trolleys, racks, floor);
+  const to = pointFor(dst, trolleys, racks, floor);
   return (
-    <svg className="mini-map" viewBox={`-4 -4 ${BOARD_W + 8} ${BOARD_H + 8}`} aria-hidden="true">
+    <svg className="mini-map" viewBox={`-4 -4 ${floor.w + 8} ${floor.h + 8}`} aria-hidden="true">
       <rect
         x={0}
         y={0}
-        width={BOARD_W}
-        height={BOARD_H}
+        width={floor.w}
+        height={floor.h}
         fill="var(--surface-sunk)"
         stroke="var(--border)"
         strokeWidth={0.8}
       />
-      {racks.map((r) => (
-        <g key={r.id}>
-          <rect
-            x={r.x - RACK_HALF_W}
-            y={r.y - RACK_HALF_D}
-            width={RACK_HALF_W * 2}
-            height={RACK_HALF_D * 2}
-            fill="var(--rack)"
-            stroke="var(--border)"
-            strokeWidth={0.6}
-          />
-          <text
-            x={r.x}
-            y={r.y - RACK_HALF_D - 1.5}
-            textAnchor="middle"
-            fontSize={4}
-            fontWeight={600}
-            fill="var(--ink)"
-          >
-            {fmtPlace(r.id)}
-          </text>
-        </g>
-      ))}
+      {racks.map((r) => {
+        const hw = (r.w ?? 30) / 2;
+        const hd = (r.h ?? 14) / 2;
+        return (
+          <g key={r.id}>
+            <rect
+              x={r.x - hw}
+              y={r.y - hd}
+              width={hw * 2}
+              height={hd * 2}
+              fill="var(--rack)"
+              stroke="var(--border)"
+              strokeWidth={0.6}
+            />
+            <text
+              x={r.x}
+              y={r.y - hd - 1.5}
+              textAnchor="middle"
+              fontSize={4}
+              fontWeight={600}
+              fill="var(--ink)"
+            >
+              {fmtPlace(r.id)}
+            </text>
+          </g>
+        );
+      })}
       <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke="var(--primary)" strokeWidth={1.2} strokeDasharray="3 2" />
       <circle cx={from.x} cy={from.y} r={2.5} fill="var(--primary)" />
       <circle cx={to.x} cy={to.y} r={2.5} fill="none" stroke="var(--primary)" strokeWidth={1} />
@@ -232,7 +241,13 @@ export default function Runner() {
           <div className="t-display">{skuLine || current.kind}</div>
           <div className="t-title">from {fmtPlace(current.src)}</div>
           <div className="t-title">to {fmtPlace(current.dst)}</div>
-          <MiniMap src={current.src} dst={current.dst} trolleys={trolleys} racks={racks} />
+          <MiniMap
+            src={current.src}
+            dst={current.dst}
+            trolleys={trolleys}
+            racks={racks}
+            floor={tally.data?.floor ?? { w: FALLBACK_W, h: FALLBACK_H }}
+          />
           {queuedMore > 0 && (
             <div className="t-small" style={{ color: "var(--ink-muted)" }}>
               +{queuedMore} more after this

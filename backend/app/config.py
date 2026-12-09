@@ -1,21 +1,29 @@
-"""All tunable constants: board, racks, SKUs, thresholds, marker ID plan.
+"""All tunable constants: table, racks, SKUs, thresholds, marker ID plan.
 
-Board is 120 x 75 cm, origin at the top-left corner marker.
-Coordinates everywhere are board centimetres.
+Table setup (no board, no corner markers): the floor plan IS the overhead
+camera frame. Pixels become cm through the known physical size of the
+markers (CARTON_MARKER_CM / TROLLEY_MARKER_CM, see vision/scale.py);
+the floor size is exposed in /state as "floor" {"w","h"}.
 
-There are no zones. The floor plan is two racks and open floor:
+There are no zones. The floor plan is the racks and open table:
 - RACK-A ("Rack A") is the pick face; the load cell sits here.
 - RACK-B ("Rack B") is the reserve rack.
-Rack positions come from the overhead camera (mean position of the rack's
-shelf markers) and fall back to RACK_DEFAULTS until seen.
+Rack positions come from calibration (POST /calibration/racks, the /setup
+page) and fall back to RACK_DEFAULTS until calibrated.
 """
 
-# Board
+# Board/floor fallback size in cm until the overhead camera reports the
+# real frame size via POST /floor (frame px / px_per_cm).
 BOARD_W_CM = 120.0
 BOARD_H_CM = 75.0
 
 # ArUco
 ARUCO_DICT_NAME = "DICT_4X4_250"
+
+# Marker physical sizes (cm), table setup: cartons carry a 1 cm marker on
+# the top face and one on the front face; trolleys carry a 1.8 cm marker.
+CARTON_MARKER_CM = 1.0
+TROLLEY_MARKER_CM = 1.8
 
 # Marker ID plan
 # 0-3 board corners (TL, TR, BR, BL); 10-12 trolleys T1-T3;
@@ -31,9 +39,11 @@ RACK_B = "RACK-B"
 RACK_DISPLAY: dict[str, str] = {RACK_A: "Rack A", RACK_B: "Rack B"}
 RACK_IDS = (RACK_A, RACK_B)
 
-# Shelf-level markers: id -> (rack, level, "left"|"right").
+# Shelf-level markers (optional fallback): id -> (rack, level, "left"|"right").
 # Levels numbered from the bottom (level 1 = floor shelf).
 # Rack A (pick face): ids 26-31; Rack B (reserve): ids 20-25.
+# Used only when the rack camera sees them and no calibrated shelf lines
+# exist for the rack (see /setup "Rack camera" tab).
 SHELF_MARKERS: dict[int, tuple[str, int, str]] = {
     20: (RACK_B, 1, "left"),
     21: (RACK_B, 1, "right"),
@@ -49,9 +59,8 @@ SHELF_MARKERS: dict[int, tuple[str, int, str]] = {
     31: (RACK_A, 3, "right"),
 }
 
-# Racks: default board position (x, y centre in cm) and shelf count.
-# The store overwrites the position once the overhead camera sees the
-# rack's shelf markers (mean board position of the markers seen).
+# Racks: default floor position (x, y centre in cm) used until racks are
+# calibrated via POST /calibration/racks (the /setup page).
 RACK_LEVELS = 3
 RACK_DEFAULTS: dict[str, tuple[float, float]] = {
     RACK_A: (44.0, 12.0),
@@ -115,5 +124,10 @@ def rm_of(sku: str) -> float:
 
 
 def rack_display(rack_id: str) -> str:
-    """"Rack A" for "RACK-A"; the raw id for anything else."""
-    return RACK_DISPLAY.get(rack_id, rack_id)
+    """"Rack A" for "RACK-A"; "Rack C" for "RACK-C"; raw id otherwise."""
+    display = RACK_DISPLAY.get(rack_id)
+    if display:
+        return display
+    if rack_id.startswith("RACK-") and len(rack_id) == 6 and rack_id[5:].isalpha():
+        return f"Rack {rack_id[5:].upper()}"
+    return rack_id

@@ -151,6 +151,24 @@ def test_whatif_still_501_until_task_9b(tmp_path):
         assert client.post("/whatif", json={"preset": "raya_promo"}).status_code == 501
 
 
+def test_floor_from_worker_exposed_in_state(tmp_path):
+    """Table setup: the vision worker reports the floor plan size in cm
+    (overhead frame / px_per_cm); /state and the WS snapshot expose it."""
+    client, store = make_client(tmp_path)
+    with client:
+        assert client.get("/state").json()["floor"] == {"w": 120.0, "h": 75.0}
+        r = client.post("/floor", json={"w": 115.2, "h": 64.8})
+        assert r.status_code == 200
+        assert client.get("/state").json()["floor"] == {"w": 115.2, "h": 64.8}
+        # malformed posts are rejected, floor unchanged
+        assert client.post("/floor", json={"w": 1}).status_code == 422
+    assert store.floor == {"w": 115.2, "h": 64.8}
+    with client:
+        with client.websocket_connect("/ws") as ws:
+            msg = ws.receive_json()
+    assert msg["floor"] == {"w": 115.2, "h": 64.8}
+
+
 def _park_and_load_six(client):
     """T1 parked below the Rack A stack; 6 MILO on the rack; load at t=20/21."""
     opening = [obs(10, 44.0, 26.0, 0.0)]

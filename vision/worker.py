@@ -1,13 +1,17 @@
-"""Capture loop: ArUco detection -> board cm -> POST /observations.
+"""Capture loop: ArUco detection -> floor cm -> POST /observations.
 
 Usage (from repo root):
   python -m vision.worker --source <url-or-index> --api http://localhost:8000 [--mode cctv|rack] [--dry-run]
 
-- `--source` is a DroidCam/IP Webcam URL tonight (e.g. http://<phone-ip>:4747/video)
-  or a camera index (0, 1, ...) for USB webcams tomorrow.
-- `--mode cctv` posts trolley, carton and shelf-marker positions in board cm
-  (overhead camera; the shelf markers 20-31 give each rack its live position).
-- `--mode rack` posts carton -> (rack, level) from the rack camera.
+- `--source` is an IP Webcam/DroidCam URL (e.g. http://<phone-ip>:8080/video)
+  or a camera index (0, 1, ...) for USB webcams.
+- `--mode cctv` posts trolley, carton and (fallback) shelf-marker positions
+  in floor cm. Table setup: the floor plan is the camera frame; scale comes
+  from marker sizes (vision/scale.py). If all four corner markers (0-3) are
+  seen, the board homography is used instead (optional legacy mode).
+- `--mode rack` posts carton -> (rack, level) from the rack camera, using
+  the shelf lines calibrated in /setup ("Rack camera" tab); shelf markers
+  20-31 remain a fallback when they are seen.
 """
 
 import argparse
@@ -17,53 +21,65 @@ import time
 import cv2
 import numpy as np
 
-from backend.app import config
+from backend.app import calibration, config
 from backend.app.models import Observation
-from vision import board, rack_view
+from vision import board, rack_view, scale
 
 POST_INTERVAL_S = 0.1  # <= 10 Hz
 HOMOGRAPHY_EVERY_N_FRAMES = 30
+SCALE_PERSIST_MIN_CHANGE = 0.02  # persist px_per_cm after >2% change
 
 
 def make_detector() -> cv2.aruco.ArucoDetector:
+    """Detector tuned for the small table markers (~15-25 px at 1080p)."""
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
     params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    params.minMarkerPerimeterRate = 0.01  # default 0.03 misses small markers
+    params.adaptiveThreshWinSizeMin = 3
     return cv2.aruco.ArucoDetector(dictionary, params)
 
 
-def detect(detector: cv2.aruco.ArucoDetector, frame) -> list[tuple[int, float, float]]:
-    """All marker detections in one frame as (marker_id, cx, cy) pixels."""
+def detect(
+    detector: cv2.aruco.ArucoDetector, frame
+) -> list[tuple[int, float, float, float]]:
+    """All marker detections in one frame as (marker_id, cx, cy, side_px)."""
     corners, ids, _rejected = detector.detectMarkers(frame)
-    out: list[tuple[int, float, float]] = []
+    out: list[tuple[int, float, float, float]] = []
     if ids is None:
         return out
     for marker_corners, mid in zip(corners, ids.flatten()):
         cx = float(marker_corners[0][:, 0].mean())
         cy = float(marker_corners[0][:, 1].mean())
-        out.append((int(mid), cx, cy))
+        side = float(np.linalg.norm(marker_corners[0][0] - marker_corners[0][1]))
+        out.append((int(mid), cx, cy, side))
     return out
 
 
 def open_camera(source: str | int):
     cap = cv2.VideoCapture(source)
-    # OpenCV defaults to 640x480, which makes 2.5 cm carton markers too small.
+    # OpenCV defaults to 640x480, which makes 1 cm carton markers invisible.
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
     return cap
 
 
-def _cctv_observations(
-    detections: list[tuple[int, float, float]], H, ts: float
+def _floor_detections(
+    detections: list[tuple[int, float, float, float]],
+    px_scale: scale.PixelScale,
+    H,
+    ts: float,
 ) -> list[Observation]:
-    board_dets = board.dedupe(detections)
+    points = board.dedupe([(mid, x, y) for mid, x, y, _side in detections])
     obs: list[Observation] = []
-    for mid, px, py in board_dets:
-        # corners are used for the homography; shelf markers 20-31 are posted
-        # so the store can derive each rack's live position from them
-        if mid in config.CORNER_MARKER_IDS:
-            continue
-        x, y = board.to_board(H, (px, py))
+    for mid, px, py in points:
+        if H is not None:
+            x, y = board.to_board(H, (px, py))
+        else:
+            if px_scale.px_per_cm is None:
+                continue  # no scale yet; nothing sane to report
+            x, y = px_scale.to_cm((px, py))
         obs.append(
             Observation(
                 ts=ts,
@@ -77,13 +93,29 @@ def _cctv_observations(
     return obs
 
 
+def _calibrated_lines(max_levels: int = 4) -> list[tuple[str, int, float, float, float]]:
+    """(rack, level, x0, x1, y) tuples from calibration.json rackcam lines.
+
+    Lines are stored bottom-first (level 1 = floor shelf).
+    """
+    lines: list[tuple[str, int, float, float, float]] = []
+    for rack, view in calibration.load_rackcam().items():
+        for i, line in enumerate(view.get("lines", [])):
+            lines.append((rack, i + 1, line["x0"], line["x1"], line["y"]))
+    return lines
+
+
 def _rack_observations(
-    detections: list[tuple[int, float, float]], ts: float
+    detections: list[tuple[int, float, float, float]], ts: float, lines
 ) -> list[Observation]:
-    shelf_dets = [d for d in detections if d[0] in config.SHELF_MARKERS]
-    lines = rack_view.shelf_lines(shelf_dets)
+    if not lines:
+        # fallback: shelf markers on the rack fronts (legacy sticker setup)
+        shelf_dets = [
+            (mid, x, y) for mid, x, y, _side in detections if mid in config.SHELF_MARKERS
+        ]
+        lines = rack_view.shelf_lines(shelf_dets)
     obs: list[Observation] = []
-    for mid, px, py in board.dedupe(detections):
+    for mid, px, py in board.dedupe([(mid, x, y) for mid, x, y, _side in detections]):
         if config.CARTON_ID_LO <= mid <= config.CARTON_ID_HI:
             assigned = rack_view.assign((px, py), lines)
             if assigned is None:
@@ -113,6 +145,11 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
     H = None
     frame_no = 0
     client = None if dry_run else httpx.Client(timeout=5.0)
+    # table mode: start from the persisted scale so the first frames already
+    # have cm coordinates even before a sized marker is re-detected
+    initial = calibration.load_vision().get("px_per_cm")
+    px_scale = scale.PixelScale(initial=float(initial) if initial else None)
+    last_scale_posted: float | None = None
     try:
         while True:
             start = time.monotonic()
@@ -121,23 +158,31 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
                 time.sleep(0.1)
                 continue
             frame_no += 1
+            h_px, w_px = frame.shape[:2]
             detections = detect(detector, frame)
             if mode == "rack":
-                obs = _rack_observations(detections, time.time())
+                obs = _rack_observations(
+                    detections, time.time(), _calibrated_lines()
+                )
             else:
-                # recompute H every N frames, reuse the last good H otherwise
+                # optional legacy mode: homography when all 4 corners are seen
                 if H is None or frame_no % HOMOGRAPHY_EVERY_N_FRAMES == 1:
                     corners_px = {
                         mid: (px, py)
-                        for mid, px, py in detections
+                        for mid, px, py, _side in detections
                         if mid in config.CORNER_MARKER_IDS
                     }
                     new_H = board.fit_homography(corners_px)
-                    if new_H is not None:
-                        H = new_H
+                    H = new_H  # None = table mode (no corner requirement)
                 if H is None:
-                    continue
-                obs = _cctv_observations(detections, H, time.time())
+                    px_scale.update(scale.estimate_px_per_cm(detections))
+                    last_scale_posted = _persist_scale(
+                        client, api, px_scale, last_scale_posted, dry_run
+                    )
+                    if px_scale.px_per_cm is not None:
+                        fw, fh = px_scale.floor_size(w_px, h_px)
+                        _post_floor(client, api, fw, fh, dry_run)
+                obs = _floor_detections(detections, px_scale, H, time.time())
             if obs:
                 payload = [
                     {
@@ -163,6 +208,30 @@ def run(source: str | int, api: str, mode: str = "cctv", dry_run: bool = False) 
         cap.release()
         if client is not None:
             client.close()
+
+
+def _persist_scale(
+    client, api: str, px_scale: scale.PixelScale, last_posted: float | None, dry_run: bool
+) -> float | None:
+    """Keep the last good px_per_cm in calibration.json (worker-local).
+
+    Returns the updated last-posted value."""
+    v = px_scale.px_per_cm
+    if v is None or client is None or dry_run:
+        return last_posted
+    if last_posted is None or abs(v - last_posted) / last_posted > SCALE_PERSIST_MIN_CHANGE:
+        calibration.save_vision({"px_per_cm": round(v, 3)})
+        return v
+    return last_posted
+
+
+def _post_floor(client, api: str, w: float, h: float, dry_run: bool) -> None:
+    if dry_run or client is None:
+        return
+    try:
+        client.post(f"{api}/floor", json={"w": round(w, 1), "h": round(h, 1)})
+    except Exception:
+        pass  # floor size is a nicety; observations still flow
 
 
 def main() -> None:

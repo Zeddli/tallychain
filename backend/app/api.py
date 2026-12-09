@@ -54,6 +54,7 @@ class ConnectionManager:
 def _snapshot(store) -> dict:
     return {
         "type": "snapshot",
+        "floor": dict(store.floor),
         "racks": store.racks_payload(),
         "trolleys": [asdict(t) for t in store.trolleys.values()],
         "cartons": [asdict(c) for c in store.cartons.values()],
@@ -229,10 +230,22 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         await manager.broadcast({"type": "task", "data": asdict(task)})
         return asdict(task)
 
+    @app.post("/floor")
+    async def post_floor(request: Request, body: dict) -> dict:
+        """Floor plan size in cm from the vision worker (frame / px_per_cm)."""
+        store = request.app.state.store
+        w, h = body.get("w"), body.get("h")
+        if not isinstance(w, (int, float)) or not isinstance(h, (int, float)):
+            raise HTTPException(status_code=422, detail="w and h required")
+        if store.set_floor(float(w), float(h)):
+            await manager.broadcast({"type": "floor", "data": dict(store.floor)})
+        return {"floor": store.floor}
+
     @app.get("/state")
     async def get_state(request: Request) -> dict:
         store = request.app.state.store
         return {
+            "floor": dict(store.floor),
             "racks": store.racks_payload(),
             "trolleys": [asdict(t) for t in store.trolleys.values()],
             "cartons": [asdict(c) for c in store.cartons.values()],

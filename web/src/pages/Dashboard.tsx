@@ -73,6 +73,7 @@ export default function Dashboard() {
   const alerts = data?.alerts ?? [];
   const tasks = data?.tasks ?? [];
   const racks = data?.racks ?? [];
+  const floor = data?.floor ?? null;
   const rackIds = useMemo(() => new Set(racks.map((r) => r.id)), [racks]);
 
   const problemCount = alerts.length;
@@ -122,16 +123,16 @@ export default function Dashboard() {
     return byRack;
   }, [tally.forecast]);
 
-  // Dashed route from the board centre to the first search result (design 3.6),
-  // in board cm (the 3D map does its own projection).
+  // Dashed route from the floor centre to the first search result (design 3.6),
+  // in floor cm (the 3D map does its own projection).
   const searchRoute = useMemo(() => {
     if (searchRows === null || searchRows.length === 0) return null;
     const first = searchRows[0];
     return {
-      from: { x: 60, y: 37.5 },
+      from: { x: (floor?.w ?? 120) / 2, y: (floor?.h ?? 75) / 2 },
       to: { x: first.x, y: first.y },
     };
-  }, [searchRows]);
+  }, [searchRows, floor]);
 
   function openSearch(sku: string) {
     setDrawer({ kind: "search", sku });
@@ -233,6 +234,7 @@ export default function Dashboard() {
               paused={paused}
               nowMs={nowMs}
               forecastByRack={forecastByRack}
+              floor={floor}
               selectedTrolleyId={drawer?.kind === "trolley" ? drawer.id : null}
               highlightIds={highlightIds}
               extraRoute={searchRoute}

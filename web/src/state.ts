@@ -118,6 +118,7 @@ class TallyStore {
     this.lastUpdateMs = Date.now();
     if (msg.type === "snapshot") {
       this.data = {
+        floor: msg.floor,
         racks: msg.racks,
         trolleys: msg.trolleys,
         cartons: msg.cartons,
@@ -133,6 +134,9 @@ class TallyStore {
     }
     if (this.data === null) return;
     switch (msg.type) {
+      case "floor":
+        this.data = { ...this.data, floor: msg.data };
+        break;
       case "trolley":
         this.data = {
           ...this.data,

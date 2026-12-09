@@ -19,6 +19,14 @@ export interface Rack {
   x: number;
   y: number;
   levels: number;
+  w: number;
+  h: number;
+}
+
+/* Floor plan size in cm = overhead frame px / px_per_cm (backend /state "floor"). */
+export interface FloorSize {
+  w: number;
+  h: number;
 }
 
 export interface Carton {
@@ -63,6 +71,7 @@ export interface Task {
 }
 
 export interface Snapshot {
+  floor: FloorSize;
   racks: Rack[];
   trolleys: Trolley[];
   cartons: Carton[];
@@ -101,6 +110,7 @@ export interface ForecastEntry {
 
 export type WsMessage =
   | ({ type: "snapshot" } & Snapshot)
+  | { type: "floor"; data: FloorSize }
   | { type: "trolley"; data: Trolley }
   | { type: "carton"; data: Carton }
   | { type: "alert"; data: Alert }

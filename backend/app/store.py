@@ -32,6 +32,8 @@ class Store:
         )
         self.conn.commit()
         self.racks: dict[str, RackState] = default_racks()
+        # floor plan size in cm (overhead frame / px_per_cm), from POST /floor
+        self.floor: dict[str, float] = {"w": config.BOARD_W_CM, "h": config.BOARD_H_CM}
         self.trolleys: dict[str, TrolleyState] = {}
         self.cartons: dict[int, CartonState] = {}
         self.alerts: list[Alert] = []
@@ -123,6 +125,13 @@ class Store:
             x = sum(p[0] for p in points) / len(points)
             y = sum(p[1] for p in points) / len(points)
             self.racks[rack] = replace(state, x=x, y=y)
+
+    def set_floor(self, w: float, h: float) -> bool:
+        """Floor plan size in cm from the overhead camera; True when changed."""
+        changed = abs(self.floor["w"] - w) > 0.5 or abs(self.floor["h"] - h) > 0.5
+        if changed:
+            self.floor = {"w": float(w), "h": float(h)}
+        return changed
 
     def log_event(self, type_: str, payload: dict) -> None:
         """Append a non-observation event (handover, scale, ...) to the log."""
