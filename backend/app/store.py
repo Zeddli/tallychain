@@ -93,7 +93,7 @@ class Store:
             for o in trolley_obs:
                 tid = config.TROLLEY_MARKERS[o.marker_id]
                 self.trolleys[tid] = tracking.update_trolley(self.trolleys.get(tid), o)
-            if carton_obs:
+            if carton_obs and config.CARTON_MOVES_FROM_CAMERA:
                 self.cartons, moves = cartons.update(
                     self.cartons, carton_obs, self.trolleys, self.racks
                 )
@@ -104,6 +104,15 @@ class Store:
                         (ev["ts"], ev["type"], json.dumps(ev)),
                     )
                 self.conn.commit()
+            elif carton_obs:
+                # Demo mode (CARTON_MOVES_FROM_CAMERA = False): cameras keep
+                # last_seen fresh but never move a carton — location changes
+                # come only from a phone scan (POST /scan).
+                for o in carton_obs:
+                    c = self.cartons.get(o.marker_id)
+                    if c is not None:
+                        c.last_seen_ts = o.ts
+                        c.missing = False
             self._refresh_trolley_contents()
 
     def apply_calibration_racks(self, racks: list[dict], persist: bool = True) -> dict[str, RackState]:

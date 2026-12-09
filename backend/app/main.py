@@ -60,6 +60,10 @@ def detect_missing(store: Store, now: float) -> list[dict]:
         # would look missing. Pause detection and clear artefact alerts that
         # were raised only because the feed went silent.
         return _clear_silence_missing(store, last_cctv)
+    if not config.CARTON_MOVES_FROM_CAMERA:
+        # Demo mode: cartons move only on a phone scan, so a carton the
+        # camera stopped seeing is not missing — no camera-driven detection.
+        return []
     before = {cid: c.missing for cid, c in store.cartons.items()}
     alerts = cartons.find_missing(
         store.cartons, now, _visible_counts(store, now), store.trolleys, store.racks

@@ -1,9 +1,9 @@
 """FastAPI routes + WebSocket broadcast.
 
-Wired routes: /observations, /handovers, /floor, /floor/regenerate,
-/trolleys/{id}/button, /scale, /trolleys/{id}/task, /tasks (check),
-/tasks/{id}/accept|done|cancel, /waves, /state, /search, /strategy,
-/strategy/apply, /ws. POST /whatif returns 501 until Task 9b.
+Wired routes: /observations, /handovers, /scan, /scan/photo, /floor,
+/floor/regenerate, /trolleys/{id}/button, /scale, /trolleys/{id}/task,
+/tasks (check), /tasks/{id}/accept|done|cancel, /waves, /state, /search,
+/strategy, /strategy/apply, /ws. POST /whatif returns 501 until Task 9b.
 """
 
 import asyncio
@@ -27,7 +27,7 @@ from fastapi import (
 
 from backend.app import calibration, explain, search
 from backend.app import config
-from backend.app.models import Alert, Observation, PickWave, Task
+from backend.app.models import Alert, CartonState, Observation, PickWave, Task
 from vision import scale as vision_scale
 from vision.worker import tuned_params as _tuned_aruco_params
 
@@ -111,6 +111,100 @@ def _decode_carton_ids(png_bytes: bytes) -> list[int]:
     )
 
 
+def _scan_destinations(store) -> set[str]:
+    """Valid scan destinations: trolleys T1-T3, the store's racks, FLOOR."""
+    out = set(config.TROLLEY_MARKERS.values()) | set(store.trolleys.keys())
+    out |= set(store.racks.keys())
+    out.add("FLOOR")
+    return out
+
+
+def _scan_target_point(
+    store, to: str
+) -> tuple[float, float] | None:
+    """Floor point a carton scanned onto `to` is drawn at (None = FLOOR keeps
+    its own coordinates)."""
+    t = store.trolleys.get(to)
+    if t is not None:
+        return t.x, t.y
+    r = store.racks.get(to)
+    if r is not None:
+        return r.x, r.y
+    return None
+
+
+def _apply_scan(store, carton_ref, to: str) -> CartonState:
+    """POST /scan core: set the carton's location immediately."""
+    if isinstance(carton_ref, bool) or carton_ref is None:
+        raise HTTPException(
+            status_code=422, detail="carton must be a marker id (100-249) or its id as a string"
+        )
+    marker_id: int
+    if isinstance(carton_ref, int):
+        marker_id = carton_ref
+    elif isinstance(carton_ref, str) and carton_ref.strip().isdigit():
+        marker_id = int(carton_ref.strip())
+    else:
+        raise HTTPException(
+            status_code=422, detail="carton must be a marker id (100-249) or its id as a string"
+        )
+    if not config.CARTON_ID_LO <= marker_id <= config.CARTON_ID_HI:
+        raise HTTPException(
+            status_code=422,
+            detail=f"carton marker ids are {config.CARTON_ID_LO}-{config.CARTON_ID_HI}",
+        )
+    now = time.time()
+    point = _scan_target_point(store, to)
+    carton = store.cartons.get(marker_id)
+    src = None
+    if carton is None:
+        # unknown carton: create it the same way a first camera sighting does
+        carton = CartonState(
+            marker_id=marker_id,
+            sku=config.sku_of(marker_id) or "UNKNOWN",
+            location=to,
+            x=point[0] if point else config.BOARD_W_CM / 2.0,
+            y=point[1] if point else config.BOARD_H_CM / 2.0,
+            last_seen_ts=now,
+            missing=False,
+        )
+        store.cartons[marker_id] = carton
+    else:
+        src = carton.location
+        carton.location = to
+        carton.level = None  # a scan onto a rack keeps level unknown
+        if point is not None:
+            carton.x, carton.y = point
+        carton.missing = False
+        carton.last_seen_ts = now
+    store.log_event(
+        "scan",
+        {
+            "ts": now,
+            "marker_id": marker_id,
+            "sku": carton.sku,
+            "src": src,
+            "dst": to,
+        },
+    )
+    return carton
+
+
+async def _broadcast_trolleys_after_scan(
+    store, manager: ConnectionManager, location: str
+) -> None:
+    """After a scan: refresh trolley contents and push the affected trolley
+    (the destination when it is a trolley; the source's contents change too,
+    so in doubt every trolley is pushed)."""
+    store._refresh_trolley_contents()
+    if location in store.trolleys:
+        trolleys = [store.trolleys[location]]
+    else:
+        trolleys = list(store.trolleys.values())
+    for t in trolleys:
+        await manager.broadcast({"type": "trolley", "data": asdict(t)})
+
+
 def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     @app.post("/observations")
     async def post_observations(request: Request, obs: list[Observation]) -> dict:  # type: ignore[name-defined]
@@ -171,6 +265,46 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             "camera_count": camera_count,
             "match": match,
         }
+
+    # ---- phone scan: cartons move only on a scan, never from the camera ----
+
+    @app.post("/scan")
+    async def scan_carton(request: Request, body: dict) -> dict:
+        """Set a carton's location immediately (demo mode: the cameras never
+        move cartons). Body {"carton": <marker id int or id string>, "to":
+        "T1" | "RACK-A" | ... | "FLOOR"}. Unknown carton: created with its
+        default SKU, like a first camera sighting. Bad "to": 422."""
+        store = request.app.state.store
+        to = body.get("to")
+        if not isinstance(to, str) or to not in _scan_destinations(store):
+            raise HTTPException(
+                status_code=422,
+                detail="to must be a trolley (T1-T3), a rack (RACK-A, RACK-B) or FLOOR",
+            )
+        carton = _apply_scan(store, body.get("carton"), to)
+        await manager.broadcast({"type": "carton", "data": asdict(carton)})
+        await _broadcast_trolleys_after_scan(store, manager, carton.location)
+        return asdict(carton)
+
+    @app.post("/scan/photo")
+    async def scan_photo(request: Request, to: str = Form(...), image: UploadFile = File(...)) -> dict:
+        """Decode the ArUco ids in a sticker photo (same DICT_4X4_250 detector
+        as vision/, trolley markers ignored) and apply /scan for each carton."""
+        store = request.app.state.store
+        if not isinstance(to, str) or to not in _scan_destinations(store):
+            raise HTTPException(
+                status_code=422,
+                detail="to must be a trolley (T1-T3), a rack (RACK-A, RACK-B) or FLOOR",
+            )
+        png_bytes = await image.read()
+        marker_ids = _decode_carton_ids(png_bytes)
+        applied = []
+        for mid in marker_ids:
+            carton = _apply_scan(store, mid, to)
+            await manager.broadcast({"type": "carton", "data": asdict(carton)})
+            applied.append({"carton": mid, "sku": carton.sku, "location": to})
+        await _broadcast_trolleys_after_scan(store, manager, to)
+        return {"marker_ids": marker_ids, "applied": applied}
 
     @app.post("/trolleys/{tid}/button")
     async def trolley_button(tid: str, request: Request) -> dict:

@@ -90,7 +90,9 @@ def test_trolley_button_completes_accepted_task(tmp_path):
     assert store.tasks["task-2"].status == "done"
 
 
-def test_scale_floors_visible_counts_for_missing(tmp_path):
+def test_scale_floors_visible_counts_for_missing(tmp_path, monkeypatch):
+    # camera-driven mode (scan demo mode never fires missing detection)
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """Task 11: the load cell under Rack A floors visible_counts["RACK-A"].
     A carton hidden under a stack (camera sees only the top one) is not
     flagged missing while the scale still weighs 2 cartons; when the weight
@@ -186,7 +188,8 @@ def _park_and_load_six(client):
     client.post("/observations", json=load)
 
 
-def test_wave_suppresses_runout_alert(tmp_path):
+def test_wave_suppresses_runout_alert(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """Review Focus 4 end-to-end: picks inside a logged wave raise no run-out
     alert and no auto-applied tasks."""
     client, store = make_client(tmp_path)
@@ -202,7 +205,8 @@ def test_wave_suppresses_runout_alert(tmp_path):
     assert not any(t.kind == "reorder" for t in store.tasks.values())
 
 
-def test_picks_raise_runout_and_auto_apply_reorder(tmp_path):
+def test_picks_raise_runout_and_auto_apply_reorder(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """Same story without a wave: runout alert + TALLY_AUTO_APPLY creates the
     plan's fetch and reorder tasks."""
     client, store = make_client(tmp_path)
@@ -272,7 +276,8 @@ def test_search_endpoint(tmp_path):
         assert body["results"] == []
 
 
-def test_search_finds_trolley_and_rack_rows(tmp_path):
+def test_search_finds_trolley_and_rack_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     client, store = make_client(tmp_path)
     with client:
         # idle T3 holding 2 MILO; 3 MILO parked on Rack A
@@ -370,8 +375,9 @@ def test_handover_counts_markers_and_hashes_photo(tmp_path):
     assert body["photo_sha256"] == hashlib.sha256(png_bytes).hexdigest()
 
 
-def test_tick_flags_missing_carton(tmp_path):
+def test_tick_flags_missing_carton(tmp_path, monkeypatch):
     """A carton that stops being seen while its location count drops goes missing."""
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     client, store = make_client(tmp_path)
     with client:
         # T1 at (60,40) with two cartons on it.
@@ -401,7 +407,8 @@ def test_tick_flags_missing_carton(tmp_path):
     assert alert.rm_at_risk == 96.0
 
 
-def test_silent_feed_pauses_missing_detection(tmp_path):
+def test_silent_feed_pauses_missing_detection(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """Bug fix: when the camera feed stops entirely (no observations), visible
     counts drop to 0 and every carton would be flagged missing. Missing
     detection must pause while the feed is silent (> LAST_SEEN_AMBER_S), so
@@ -437,7 +444,8 @@ def test_silent_feed_pauses_missing_detection(tmp_path):
     assert store.cartons[102].missing is False
 
 
-def test_silent_feed_clears_alerts_raised_after_the_last_observation(tmp_path):
+def test_silent_feed_clears_alerts_raised_after_the_last_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """Missing alerts raised after the last cctv observation were only raised
     because the feed went silent; once silence is detected they are cleared
     (and re-raised if the feed resumes and the carton is still gone)."""
@@ -477,7 +485,8 @@ def test_silent_feed_clears_alerts_raised_after_the_last_observation(tmp_path):
     assert store.cartons[101].missing is True
 
 
-def test_demo_scenario_end_state(tmp_path):
+def test_demo_scenario_end_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     """The scripted demo must end (Day-2 verify) with:
     Rack A keeping 3 MILO after the pick spike (runout reads "in 5 min");
     T1 rolling away with the 6 picked MILO; T3 idle with 8 MILO; one missing

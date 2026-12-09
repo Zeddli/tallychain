@@ -945,3 +945,40 @@ body,
   background: var(--primary);
   pointer-events: none;
 }
+
+/* ---- /scan: move cartons by phone (demo: scans, not the camera) ---- */
+
+.place-tile.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.scan-result {
+  color: var(--ok);
+  padding: 8px 0;
+}
+
+.scan-manual {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scan-manual-row {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-number {
+  flex: 1;
+  font: inherit;
+  font-size: 22px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+}
+

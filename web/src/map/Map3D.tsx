@@ -623,9 +623,14 @@ function Trolley3D({
 }) {
   const { over, out } = usePointerCursor();
   const group = useRef<THREE.Group>(null);
+  const stack = useRef<THREE.Group>(null);
   const target = useRef(new THREE.Vector3());
   const prevPos = useRef(new THREE.Vector3());
   const wheels = useRef<THREE.Mesh[]>([]);
+  // carton drop-in tween: when a carton joins this trolley (WS update), the
+  // stack falls the last 8 cm with an ease-out, like the lift setting it down
+  const stackBounce = useRef(1);
+  const prevCartonIds = useRef<string>("");
   const [tx, , tz] = to3D(board, trolley.x, trolley.y);
   useEffect(() => {
     target.current.set(tx, 0, tz);
@@ -653,9 +658,32 @@ function Trolley3D({
       const spin = dz / T_WHEEL_R;
       for (const w of wheels.current) if (w) w.rotation.y += spin;
     }
+    // carton drop-in tween (see stackBounce)
+    const st = stack.current;
+    if (st) {
+      if (stackBounce.current < 1) {
+        stackBounce.current = Math.min(1, stackBounce.current + delta / 0.45);
+        const t = stackBounce.current;
+        const e = 1 - Math.pow(1 - t, 3); // ease-out cubic drop
+        st.position.y = (1 - e) * 8;
+      } else if (st.position.y !== 0) {
+        st.position.y = 0;
+      }
+    }
   });
 
   const onTrolley = cartons.filter((c) => !c.missing && c.location === trolley.id);
+  const cartonIdsKey = onTrolley.map((c) => c.marker_id).join(",");
+  useEffect(() => {
+    if (prevCartonIds.current !== "") {
+      const before = new Set(prevCartonIds.current.split(",").filter(Boolean).map(Number));
+      if (onTrolley.some((c) => !before.has(c.marker_id)) && !reduced) {
+        stackBounce.current = 0;
+      }
+    }
+    prevCartonIds.current = cartonIdsKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartonIdsKey]);
   const boxes: CartonSpec[] = onTrolley.map((c, i) => {
     const col = i % 2 === 0 ? -3.7 : 3.7;
     const row = Math.floor(i / 2) % 2 === 0 ? -2.8 : 2.8;
@@ -800,7 +828,9 @@ function Trolley3D({
           <cylinderGeometry args={[0.45, 0.45, 15.7, 10]} />
           <M c={C.handle} ghost={ghost} rough={0.45} />
         </mesh>
-        <CartonSet items={boxes} ghost={ghost} />
+        <group ref={stack}>
+          <CartonSet items={boxes} ghost={ghost} />
+        </group>
       </group>
       <DustTrail target={group} active={!reduced && !ghost && status === "moving"} />
       <Callout anchor={anchor} side={side} text={`${trolley.id} · ${pill}`} tone={tone} />

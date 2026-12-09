@@ -16,8 +16,10 @@ function phoneUrl(path: string): string {
 export default function Connect() {
   const [qrRunner, setQrRunner] = useState<string | null>(null);
   const [qrPicker, setQrPicker] = useState<string | null>(null);
+  const [qrScan, setQrScan] = useState<string | null>(null);
   const runnerUrl = phoneUrl("/runner");
   const pickerUrl = phoneUrl("/picker");
+  const scanUrl = phoneUrl("/scan");
 
   useEffect(() => {
     QRCode.toDataURL(runnerUrl, { width: 220, margin: 1 })
@@ -26,7 +28,10 @@ export default function Connect() {
     QRCode.toDataURL(pickerUrl, { width: 220, margin: 1 })
       .then(setQrPicker)
       .catch(() => setQrPicker(null));
-  }, [runnerUrl, pickerUrl]);
+    QRCode.toDataURL(scanUrl, { width: 220, margin: 1 })
+      .then(setQrScan)
+      .catch(() => setQrScan(null));
+  }, [runnerUrl, pickerUrl, scanUrl]);
 
   return (
     <div className="phone-page connect-page">
@@ -59,6 +64,19 @@ export default function Connect() {
           )}
           <span className="t-small" style={{ wordBreak: "break-all" }}>
             {pickerUrl}
+          </span>
+        </div>
+        <div className="card connect-card">
+          <span className="t-label">Scan</span>
+          {qrScan !== null ? (
+            <img src={qrScan} alt="QR code for the scan app" width={220} height={220} />
+          ) : (
+            <div className="t-body" style={{ color: "var(--ink-muted)" }}>
+              QR unavailable
+            </div>
+          )}
+          <span className="t-small" style={{ wordBreak: "break-all" }}>
+            {scanUrl}
           </span>
         </div>
       </div>

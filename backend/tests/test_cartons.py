@@ -202,7 +202,11 @@ def test_seen_again_clears_missing():
     assert states[101].last_seen_ts == 20.0
 
 
-def test_store_wires_carton_updates_and_move_events(tmp_path):
+def test_store_wires_carton_updates_and_move_events(tmp_path, monkeypatch):
+    # camera-driven mode (scan demo mode never moves cartons from the camera)
+    from backend.app import config
+
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     store = Store(str(tmp_path / "t.db"))
     store.trolleys["T1"] = trolley("T1", 60.0, 40.0)
     store.add_observations([cctv(0.0, 101, 90.0, 60.0)])

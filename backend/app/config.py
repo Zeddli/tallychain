@@ -90,6 +90,13 @@ CARTON_GRAMS: dict[str, int] = {
 # Demo thresholds (tunable)
 IDLE_AFTER_S = 20.0
 LAST_SEEN_AMBER_S = 10.0
+
+# Demo mode: cartons change location ONLY through a phone scan (POST /scan
+# and /scan/photo). When False, camera observations refresh last_seen but
+# never move a carton, and missing-carton detection stays off (a moved
+# carton would otherwise look vanished).
+CARTON_MOVES_FROM_CAMERA = False
+
 CARTON_ON_TROLLEY_RADIUS_CM = 8.0
 RACK_RADIUS_CM = 10.0  # cctv: a carton this close to a rack position is on it
 MISSING_AFTER_S = 15.0

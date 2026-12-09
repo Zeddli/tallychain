@@ -66,7 +66,9 @@ def test_default_racks_fall_back_to_config():
         assert (r.x, r.y) == config.RACK_DEFAULTS[r.id]
 
 
-def test_cctv_carton_within_rack_radius_is_on_the_rack(tmp_path):
+def test_cctv_carton_within_rack_radius_is_on_the_rack(tmp_path, monkeypatch):
+    # camera-driven mode (scan demo mode never moves cartons from the camera)
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     store = Store(str(tmp_path / "r.db"))
     # carton 10 cm ring: exactly at the rack position
     store.add_observations([cctv(0.0, 100, config.RACK_DEFAULTS["RACK-A"][0] + 3.0, config.RACK_DEFAULTS["RACK-A"][1] + 3.0)])
@@ -75,7 +77,8 @@ def test_cctv_carton_within_rack_radius_is_on_the_rack(tmp_path):
     store.close()
 
 
-def test_cctv_carton_far_from_everything_is_on_the_floor(tmp_path):
+def test_cctv_carton_far_from_everything_is_on_the_floor(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     store = Store(str(tmp_path / "r.db"))
     store.add_observations([cctv(0.0, 100, 90.0, 60.0)])
     c = store.cartons[100]
@@ -90,7 +93,8 @@ def test_cctv_carton_at_rack_edge_stays_on_the_rack():
     assert cartons.locate(44.0 + config.RACK_RADIUS_CM + 0.1, 12.0, {}, racks) == "FLOOR"
 
 
-def test_rackcam_carton_gets_rack_position(tmp_path):
+def test_rackcam_carton_gets_rack_position(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARTON_MOVES_FROM_CAMERA", True)
     store = Store(str(tmp_path / "r.db"))
     store.add_observations(
         [Observation(ts=0.0, marker_id=100, x=0, y=0, conf=1.0, source="rackcam", rack="RACK-A", level=2)]
