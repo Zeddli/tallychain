@@ -44,7 +44,7 @@ export interface Carton {
   cctv_trolley_ts: number;
 }
 
-export type AlertKind = "missing" | "runout" | "check" | "delay";
+export type AlertKind = "missing" | "runout" | "check" | "delay" | "shortage";
 
 export interface Alert {
   id: string;

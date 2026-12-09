@@ -67,7 +67,7 @@ class CartonState:
 class Alert:
     id: str
     ts: float
-    kind: Literal["missing", "runout", "check", "delay"]
+    kind: Literal["missing", "runout", "check", "delay", "shortage"]
     text: str
     rm_at_risk: float
     location: str

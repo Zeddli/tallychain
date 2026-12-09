@@ -3,7 +3,7 @@
    newest first. Max 5 visible, then "View all (n)". */
 
 import { useState } from "react";
-import { Check, Clock, EyeOff, OctagonPause, TriangleAlert } from "lucide-react";
+import { Check, Clock, EyeOff, OctagonPause, Sparkles, TriangleAlert } from "lucide-react";
 import { apiPost } from "../api";
 import { fmtPlace, fmtRM, relTime } from "../format";
 import type { Alert, Task } from "../types";
@@ -23,6 +23,7 @@ const KIND_STYLE: Record<
   runout: { icon: Clock, colour: "var(--danger)", tint: "var(--danger-tint)" },
   delay: { icon: OctagonPause, colour: "var(--delay)", tint: "var(--warn-tint)" },
   check: { icon: EyeOff, colour: "var(--warn)", tint: "var(--warn-tint)" },
+  shortage: { icon: TriangleAlert, colour: "var(--delay)", tint: "var(--warn-tint)" },
 };
 
 function recommendation(a: Alert): string {
@@ -35,7 +36,16 @@ function recommendation(a: Alert): string {
       return "Send a check, or move the trolley on.";
     case "check":
       return "Recount at the handover point.";
+    case "shortage":
+      return "Open the replenishment plan and move stock from the reserve rack.";
   }
+}
+
+interface ReplenishPlan {
+  summary: string;
+  steps: string[];
+  explain: string;
+  source: string;
 }
 
 const TASK_VERB: Record<Task["kind"], string> = {
@@ -140,6 +150,19 @@ function AlertCardWrapper({
   const Icon = style.icon;
   const [why, setWhy] = useState(false);
   const [sent, setSent] = useState(false);
+  // replenishment plan (shortage cards): fetched from POST /replenish/plan
+  const [plan, setPlan] = useState<ReplenishPlan | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+
+  function openPlan() {
+    if (plan || planLoading) return;
+    setPlanLoading(true);
+    apiPost<ReplenishPlan>("/replenish/plan")
+      .then(setPlan)
+      .catch(() => setPlanLoading(false))
+      .finally(() => setPlanLoading(false));
+  }
+
   return (
     <div
       className="card card-accent alert-card"
@@ -160,7 +183,11 @@ function AlertCardWrapper({
         {relTime(a.ts, nowMs)}
       </div>
       <div className="actions">
-        {sent ? (
+        {a.kind === "shortage" ? (
+          <button type="button" className="btn btn-primary" onClick={openPlan} disabled={planLoading}>
+            {planLoading ? "Building plan…" : "Replenish plan"}
+          </button>
+        ) : sent ? (
           <span className="t-small" style={{ color: "var(--ok)", fontWeight: 600 }}>
             <Check size={16} color="var(--ok)" style={{ verticalAlign: "-3px" }} /> Sent to runner
           </span>
@@ -180,6 +207,23 @@ function AlertCardWrapper({
           Why?
         </button>
       </div>
+      {plan && (
+        <div className="why-expand">
+          <div className="ai-rec-head">
+            <Sparkles size={14} color="var(--primary)" />
+            AI recommendation
+          </div>
+          <ul className="ai-rec-steps">
+            {plan.steps.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ul>
+          <div className="t-body ai-rec-text">{plan.explain}</div>
+          {plan.source === "hunyuan" && (
+            <div className="ai-rec-caption">Powered by Tencent Hunyuan</div>
+          )}
+        </div>
+      )}
       {why && (
         <div className="why-expand">
           The carton was seen here before and has not been seen since, while the

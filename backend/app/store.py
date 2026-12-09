@@ -48,9 +48,14 @@ class Store:
         self.plan_signature: tuple | None = None
         # last load-cell count per location (Task 11): floors visible_counts
         self.scale_counts: dict[str, int] = {}
-        # stable-id alerts currently true (runout / delay), updated in place
+        # SKUs seen stocked per rack (seeded or scanned in): shortage alerts
+        # only cover rack/SKU combinations that are actually stocked
+        self.stocked_skus: dict[str, set[str]] = {}
+        # stable-id alerts currently true (runout / delay / shortage),
+        # updated in place
         self.active_runout: dict[str, Alert] = {}
         self.active_delays: dict[str, Alert] = {}
+        self.active_shortage: dict[str, Alert] = {}
         self.task_seq = 0
         # active floor layout index (layouts.LAYOUTS), switched by
         # POST /floor/regenerate
@@ -197,6 +202,59 @@ class Store:
     def _refresh_trolley_contents(self) -> None:
         for t in self.trolleys.values():
             t.contents = tracking.contents(t, self.cartons)
+
+    def seed_inventory(self) -> None:
+        """Opening stock for the live demo (silent; no-op when cartons exist).
+
+        RACK-A (the pick face) is LOW on MILO-24: 1 carton against a reserve
+        floor of 3. RACK-B holds the reserve: 4 x MILO-24 plus the other
+        SKUs spread over the shelf levels."""
+        if self.cartons:
+            return
+        now = time.time()
+        items = [
+            # (marker_id, sku, rack, level)
+            (100, "MILO-24", config.RACK_A, 1),
+            (140, "NESCAFE-12", config.RACK_A, 2),
+            (141, "NESCAFE-12", config.RACK_A, 2),
+            (160, "MAGGI-30", config.RACK_A, 3),
+            (161, "MAGGI-30", config.RACK_A, 3),
+            (190, "DUTCHLADY-6", config.RACK_A, 4),
+            (191, "DUTCHLADY-6", config.RACK_A, 4),
+            (118, "MILO-24", config.RACK_B, 1),
+            (119, "MILO-24", config.RACK_B, 2),
+            (120, "MILO-24", config.RACK_B, 3),
+            (121, "MILO-24", config.RACK_B, 4),
+            (130, "NESCAFE-12", config.RACK_B, 1),
+            (131, "NESCAFE-12", config.RACK_B, 2),
+            (132, "NESCAFE-12", config.RACK_B, 3),
+            (162, "MAGGI-30", config.RACK_B, 1),
+            (163, "MAGGI-30", config.RACK_B, 2),
+            (164, "MAGGI-30", config.RACK_B, 3),
+            (192, "DUTCHLADY-6", config.RACK_B, 1),
+            (193, "DUTCHLADY-6", config.RACK_B, 2),
+        ]
+        for marker_id, sku, rack, level in items:
+            r = self.racks.get(rack)
+            if r is None:
+                continue
+            self.cartons[marker_id] = CartonState(
+                marker_id=marker_id,
+                sku=sku,
+                location=rack,
+                x=r.x,
+                y=r.y,
+                last_seen_ts=now,
+                missing=False,
+                level=level,
+            )
+            self.mark_stocked(rack, sku)
+        self._refresh_trolley_contents()
+
+    def mark_stocked(self, location: str, sku: str) -> None:
+        """Record that `location` (a rack) stocks `sku` (scans and seeding)."""
+        if location in self.racks:
+            self.stocked_skus.setdefault(location, set()).add(sku)
 
     def stock_by_rack(self) -> dict[tuple[str, str], int]:
         """(sku, rack id) -> count of non-missing cartons on that rack."""

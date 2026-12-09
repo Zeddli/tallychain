@@ -26,7 +26,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
-from backend.app import calibration, explain, search
+from backend.app import calibration, explain, replenish, search
 from backend.app import config
 from backend.app.models import Alert, CartonState, Observation, PickWave, Task
 from sim.simulator import (
@@ -295,6 +295,7 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
                 detail="to must be a trolley (T1-T3), a rack (RACK-A, RACK-B) or FLOOR",
             )
         carton = _apply_scan(store, body.get("carton"), to)
+        store.mark_stocked(to, carton.sku)
         await manager.broadcast({"type": "carton", "data": asdict(carton)})
         await _broadcast_trolleys_after_scan(store, manager, carton.location)
         return asdict(carton)
@@ -314,6 +315,7 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         applied = []
         for mid in marker_ids:
             carton = _apply_scan(store, mid, to)
+            store.mark_stocked(to, carton.sku)
             await manager.broadcast({"type": "carton", "data": asdict(carton)})
             applied.append({"carton": mid, "sku": carton.sku, "location": to})
         await _broadcast_trolleys_after_scan(store, manager, to)
@@ -648,6 +650,25 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         store.log_event("wave", {"ts": time.time(), **asdict(wave)})
         return {"ok": True}
 
+    @app.post("/replenish/plan")
+    async def replenish_plan(request: Request) -> dict:
+        """Concrete replenishment steps for the current shortages (e.g. move
+        MILO-24 from the reserve rack to the pick face using T1, plus a
+        rebalance suggestion). The explanation goes through Hunyuan when
+        HUNYUAN_API_KEY is set, rule-based text otherwise (source: "hunyuan"
+        | "rules")."""
+        store = request.app.state.store
+        plan = replenish.build_plan(store)
+        explanation, source = explain.explain_replenish(
+            plan["summary"], plan["steps"], plan["shortages"]
+        )
+        return {
+            "summary": plan["summary"],
+            "steps": plan["steps"],
+            "explain": explanation,
+            "source": source,
+        }
+
     @app.post("/whatif")
     async def whatif(request: Request, body: dict) -> dict:
         """Task 9b: run the headless simulator twice — once with the current
@@ -666,7 +687,7 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         before = simulate(before_params)
         after = simulate(after_params)
         deltas = {k: round(after[k] - before[k], 1) for k in WHATIF_METRIC_KEYS}
-        explanation = explain.explain_whatif(
+        explanation, source = explain.explain_whatif(
             asdict(before_params), asdict(after_params), before, after
         )
         return {
@@ -676,5 +697,6 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             "after": after,
             "deltas": deltas,
             "explain": explanation,
+            "source": source,
         }
 

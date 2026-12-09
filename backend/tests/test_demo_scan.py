@@ -127,7 +127,7 @@ def test_scan_photo_applies_each_carton_and_ignores_trolley_ids(tmp_path):
     assert store.cartons[104].location == "T1"
     assert store.cartons[140].location == "T1"
     assert store.cartons[104].sku == "MILO-24"
-    assert store.cartons[140].sku == "DETTOL-12"
+    assert store.cartons[140].sku == "NESCAFE-12"
 
 
 def test_scan_photo_bad_destination_is_422(tmp_path):

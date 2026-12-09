@@ -4,6 +4,7 @@ import hashlib
 
 import cv2
 import numpy as np
+import pytest
 from dataclasses import asdict
 
 from fastapi.testclient import TestClient
@@ -13,6 +14,13 @@ from backend.app.main import create_app, tick
 from backend.app.models import Observation, StrategyPlan, Task
 from backend.app.store import Store
 from sim.simulator import SCENARIO_END_S, DemoRun
+
+
+@pytest.fixture(autouse=True)
+def _no_seeded_inventory(monkeypatch):
+    """These tests control the exact carton set (camera observations and
+    scripted scenario): the opening inventory stays off."""
+    monkeypatch.setattr(config, "SEED_DEMO_INVENTORY", False)
 
 
 def make_client(tmp_path):

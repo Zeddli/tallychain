@@ -70,9 +70,9 @@ RACK_DEFAULTS: dict[str, tuple[float, float]] = {
 # SKUs by carton ID range: (id_lo, id_hi, sku, rm_per_carton)
 SKU_RANGES: list[tuple[int, int, str, float]] = [
     (100, 129, "MILO-24", 96.0),
-    (130, 159, "DETTOL-12", 84.0),
+    (130, 159, "NESCAFE-12", 84.0),
     (160, 189, "MAGGI-30", 33.0),
-    (190, 219, "COKE-24", 52.0),
+    (190, 219, "DUTCHLADY-6", 90.0),
     (220, 249, "PAMPERS-4", 180.0),
 ]
 
@@ -81,11 +81,16 @@ SKU_RANGES: list[tuple[int, int, str, float]] = [
 # grams // CARTON_GRAMS[sku] and floors visible_counts["RACK-A"].
 CARTON_GRAMS: dict[str, int] = {
     "MILO-24": 100,
-    "DETTOL-12": 100,
+    "NESCAFE-12": 100,
     "MAGGI-30": 100,
-    "COKE-24": 100,
+    "DUTCHLADY-6": 100,
     "PAMPERS-4": 100,
 }
+
+# Reserve floor per SKU (cartons a rack should never go below). SKUs not
+# listed use RESERVE_FLOOR. The pick face MILO-24 floor of 3 drives the
+# opening shortage (1 carton seeded on RACK-A).
+RESERVE_FLOORS: dict[str, int] = {"MILO-24": 3}
 
 # Demo thresholds (tunable)
 IDLE_AFTER_S = 20.0
@@ -96,6 +101,11 @@ LAST_SEEN_AMBER_S = 10.0
 # never move a carton, and missing-carton detection stays off (a moved
 # carton would otherwise look vanished).
 CARTON_MOVES_FROM_CAMERA = False
+
+# Seed a believable opening inventory at startup (Store.seed_inventory):
+# the pick face LOW on MILO-24, the reserve rack holding the rest. Camera-
+# driven tests turn this off to control the exact carton set.
+SEED_DEMO_INVENTORY = True
 
 CARTON_ON_TROLLEY_RADIUS_CM = 8.0
 RACK_RADIUS_CM = 10.0  # cctv: a carton this close to a rack position is on it
@@ -128,6 +138,11 @@ def rm_of(sku: str) -> float:
         if s == sku:
             return rm
     return 0.0
+
+
+def reserve_floor_of(sku: str) -> int:
+    """Reserve floor (cartons) for a SKU; RESERVE_FLOOR when not listed."""
+    return RESERVE_FLOORS.get(sku, RESERVE_FLOOR)
 
 
 def rack_display(rack_id: str) -> str:

@@ -74,9 +74,9 @@ const C = {
 /* fixed SKU palette (legend renders the same colours) */
 const SKU_COLORS: Record<string, string> = {
   "MILO-24": "#8d6e63",
-  "DETTOL-12": "#10b981",
+  "NESCAFE-12": "#10b981",
   "MAGGI-30": "#f59e0b",
-  "COKE-24": "#ef4444",
+  "DUTCHLADY-6": "#ef4444",
   "PAMPERS-4": "#3b82f6",
 };
 function skuColor(sku: string): string {

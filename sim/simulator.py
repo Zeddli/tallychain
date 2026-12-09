@@ -60,9 +60,9 @@ SCENARIO_END_S = 49
 SCENARIO: list[tuple] = [
     # -- t=0: opening state ------------------------------------------------
     (0.0, "trolley", "T1", 30.0, 14.0),  # T1 waits in front of the racks
-    (0.0, "trolley", "T2", 40.0, 26.0),  # T2 waits holding 1 MILO + 2 DETTOL
+    (0.0, "trolley", "T2", 40.0, 26.0),  # T2 waits holding 1 MILO + 2 NESCAFE
     (0.0, "trolley", "T3", 11.0, 36.0),  # T3 starts in the corner with 8 MILO
-    (0.0, "load", "T2", [114, 134, 135]),  # 114 MILO-24, 134/135 DETTOL-12
+    (0.0, "load", "T2", [114, 134, 135]),  # 114 MILO-24, 134/135 NESCAFE-12
     (0.0, "load", "T3", [106, 107, 108, 109, 110, 111, 112, 113]),  # 8 x MILO-24
     (0.0, "stock", 100, 16.0, 3.0),  # Rack A holds 9 x MILO-24 ...
     (0.0, "stock", 101, 18.0, 3.0),
@@ -82,7 +82,7 @@ SCENARIO: list[tuple] = [
     (0.0, "stock", 124, 36.0, 6.0),
     (0.0, "stock", 125, 38.0, 6.0),
     (0.0, "stock", 126, 42.0, 6.0),
-    (0.0, "stock", 130, 34.0, 9.0),  # plus DETTOL and MAGGI
+    (0.0, "stock", 130, 34.0, 9.0),  # plus NESCAFE and MAGGI
     (0.0, "stock", 131, 42.0, 9.0),
     (0.0, "stock", 132, 36.0, 12.0),
     (0.0, "stock", 133, 44.0, 9.0),

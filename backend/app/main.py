@@ -133,6 +133,38 @@ def detect_delays(store: Store, now: float) -> list[dict]:
     return _upsert_alerts(store, store.active_delays, alerts)
 
 
+def detect_shortage(store: Store, now: float) -> list[dict]:
+    """Shortage alerts: any stocked rack/SKU combination whose count is
+    below that SKU's reserve floor (config.RESERVE_FLOORS, else
+    RESERVE_FLOOR). Only SKUs recorded as stocked on that rack are checked
+    (Store.mark_stocked), so an empty rack raises no alert by itself.
+    Updated in place as cartons are scanned to/from racks."""
+    stock_by = store.stock_by_rack()
+    alerts: list[Alert] = []
+    for rack_id, skus in sorted(store.stocked_skus.items()):
+        if rack_id not in store.racks:
+            continue
+        for sku in sorted(skus):
+            floor = config.reserve_floor_of(sku)
+            count = stock_by.get((sku, rack_id), 0)
+            if count >= floor:
+                continue
+            alerts.append(
+                Alert(
+                    id=f"shortage-{sku}-{rack_id}",
+                    ts=now,
+                    kind="shortage",
+                    text=(
+                        f"Shortage: {sku} at {config.rack_display(rack_id)} — "
+                        f"{count} on hand, {floor} needed"
+                    ),
+                    rm_at_risk=(floor - count) * config.rm_of(sku),
+                    location=rack_id,
+                )
+            )
+    return _upsert_alerts(store, store.active_shortage, alerts)
+
+
 def _forecast_payload(
     picks: dict[tuple[str, str], list[float]],
     stock_by: dict[tuple[str, str], int],
@@ -205,6 +237,7 @@ TICK_STEPS = [
     detect_missing,
     detect_runout,
     detect_delays,
+    detect_shortage,
     plan_strategy,
 ]
 
@@ -236,6 +269,9 @@ def create_app(store: Store | None = None, run_tick_loop: bool = True) -> FastAP
         # the floor plan starts on layout 0: floor size, rack positions and
         # trolley home all come from backend/app/layouts.py
         app.state.store.apply_layout(0)
+        # opening stock: the pick face LOW on MILO-24, the reserve rack full
+        if config.SEED_DEMO_INVENTORY:
+            app.state.store.seed_inventory()
         app.state.frames = {}  # latest camera JPEG per cam ("overhead", "rack")
         stop_event = None
         if run_tick_loop:
