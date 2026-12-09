@@ -39,6 +39,7 @@ export default function FloorPlan({
   trolleys = [],
   cameras = [],
   rackStock,
+  stockFloor = 2,
   pulse,
 }: {
   floor: FloorSize;
@@ -47,6 +48,8 @@ export default function FloorPlan({
   cameras?: PlanCamera[];
   /** current cartons per rack id, drawn as a bar that drains and refills */
   rackStock?: Record<string, number>;
+  /** cartons a rack should never go below: at/below it the bar turns red */
+  stockFloor?: number;
   /** transient highlight on one rack (stockout = red, missed = grey "?") */
   pulse?: PlanPulse | null;
 }) {
@@ -83,14 +86,15 @@ export default function FloorPlan({
         const stock = rackStock?.[r.id];
         const frac =
           stock === undefined ? 0 : Math.max(0, Math.min(1, stock / STOCK_CAPACITY));
-        const stockCls =
-          stock === undefined
-            ? ""
-            : stock <= 0
-              ? " fp-stockbar fp-stock-empty"
-              : frac < 0.25
-                ? " fp-stockbar fp-stock-low"
-                : " fp-stockbar";
+        const empty = stock !== undefined && stock <= 0;
+        const atFloor = stock !== undefined && stock > 0 && stock <= stockFloor;
+        const barCls = empty
+          ? " fp-stockbar fp-stock-empty"
+          : atFloor
+            ? " fp-stockbar fp-stock-low"
+            : frac < 0.3
+              ? " fp-stockbar fp-stock-mid"
+              : " fp-stockbar";
         return (
           <g key={r.id}>
             <rect
@@ -101,17 +105,31 @@ export default function FloorPlan({
               rx={1}
               className="fp-rack"
             />
-            {stockCls !== "" && (
-              <rect
-                x={r.x - r.w / 2 + 0.8}
-                y={r.y + r.h / 2 - 2.2}
-                width={Math.max(0, (r.w - 1.6) * frac)}
-                height={1.6}
-                rx={0.5}
-                className={stockCls}
-              />
+            {stock !== undefined && (
+              <>
+                {/* track stays visible even at 0, so every rack shows a bar */}
+                <rect
+                  x={r.x - r.w / 2 + 1}
+                  y={r.y + r.h / 2 - 4.4}
+                  width={Math.max(0, r.w - 2)}
+                  height={2.8}
+                  rx={0.6}
+                  className="fp-stock-track"
+                />
+                <rect
+                  x={r.x - r.w / 2 + 1}
+                  y={r.y + r.h / 2 - 4.4}
+                  width={Math.max(0, (r.w - 2) * frac)}
+                  height={2.8}
+                  rx={0.6}
+                  className={barCls}
+                />
+                <text x={r.x} y={r.y + r.h / 2 - 5.2} className="fp-stock-label">
+                  {Math.round(stock)}/{STOCK_CAPACITY}
+                </text>
+              </>
             )}
-            <text x={r.x} y={r.y + 1.4} className="fp-label">
+            <text x={r.x} y={r.y - 1} className="fp-label">
               {r.id.replace("RACK-", "")}
             </text>
           </g>

@@ -18,6 +18,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -784,13 +785,23 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         }
 
     @app.post("/whatif")
-    async def whatif(request: Request, body: dict) -> dict:
+    async def whatif(
+        request: Request,
+        body: dict,
+        with_explain: bool = Query(True, alias="explain"),
+    ) -> dict:
         """Task 9b: run the headless simulator twice — once with the current
         settings, once with the body's parameters — and return both runs'
-        metrics with deltas plus a plain-language explanation. Each run also
-        carries a replay timeline (trolley positions in this floor's
-        coordinates, per-rack stock and the window's events, sampled every
-        30 simulated seconds) so the page can play the shift back."""
+        metrics with deltas. Each run also carries a replay timeline (trolley
+        positions in this floor's coordinates, per-rack stock and the
+        window's events, sampled every 30 simulated seconds) so the page can
+        play the shift back.
+
+        The simulation returns in well under a second; the plain-language
+        explanation can take ~10 s when an AI backend is configured, so the
+        page calls this with ?explain=0 and fetches POST /whatif/explain in
+        parallel. The default (no flag) still returns "explain" + "source"
+        for backward compatibility."""
         store = request.app.state.store
         before_params = WhatIfParams(
             trolleys=len(store.trolleys) or 3,
@@ -806,10 +817,15 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         # like the page's proposed-floor drawing
         before_placement = None
         if store.racks and store.trolleys:
+            first_rack = next(iter(store.racks.values()))
             before_placement = {
                 "racks": store.racks_payload(),
                 "trolley_homes": {t.id: (t.x, t.y) for t in store.trolleys.values()},
+                "floor": dict(store.floor),
             }
+            rack_w, rack_h = float(first_rack.w), float(first_rack.h)
+        else:
+            rack_w, rack_h = 46.0, 16.0
         layout_name = store.layout_payload().get("name", "side")
         after_placement = proposed_placement(
             store.floor["w"],
@@ -817,22 +833,41 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             "aisle" if layout_name == "aisle" else "side",
             after_params.racks,
             after_params.trolleys,
+            rack_w,
+            rack_h,
         )
         before, timeline_before = simulate_with_timeline(before_params, placement=before_placement)
         after, timeline_after = simulate_with_timeline(after_params, placement=after_placement)
         deltas = {k: round(after[k] - before[k], 1) for k in WHATIF_METRIC_KEYS}
-        explanation, source = await asyncio.to_thread(
-            explain.explain_whatif, asdict(before_params), asdict(after_params), before, after
-        )
-        return {
+        response = {
             "before_params": asdict(before_params),
             "after_params": asdict(after_params),
             "before": before,
             "after": after,
             "deltas": deltas,
-            "explain": explanation,
-            "source": source,
             "timeline_before": timeline_before,
             "timeline_after": timeline_after,
         }
+        if with_explain:
+            explanation, source = await asyncio.to_thread(
+                explain.explain_whatif, asdict(before_params), asdict(after_params), before, after
+            )
+            response["explain"] = explanation
+            response["source"] = source
+        return response
+
+    @app.post("/whatif/explain")
+    async def whatif_explain(request: Request, body: dict) -> dict:
+        """The plain-language what-if explanation on its own: takes the two
+        parameter sets and metric dicts a POST /whatif?explain=0 returned and
+        returns {"explain", "source"} (AI-backed when configured, rule-based
+        otherwise). The page calls this while the replay is already running."""
+        explanation, source = await asyncio.to_thread(
+            explain.explain_whatif,
+            body.get("before_params", {}),
+            body.get("after_params", {}),
+            body.get("before", {}),
+            body.get("after", {}),
+        )
+        return {"explain": explanation, "source": source}
 

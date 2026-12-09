@@ -281,55 +281,55 @@ TRIP_AT_FRACTION = 0.7
 
 
 def proposed_placement(
-    floor_w: float, floor_h: float, pattern: str, n_racks: int, n_trolleys: int
+    floor_w: float,
+    floor_h: float,
+    pattern: str,
+    n_racks: int,
+    n_trolleys: int,
+    rack_w: float = 46.0,
+    rack_h: float = 16.0,
 ) -> dict:
     """Rack and trolley-home coordinates for a proposed floor, mirroring the
-    what-if page's proposeLayout (web/src/pages/WhatIf.tsx): extra racks
-    follow the active layout's pattern (a side-by-side row against the back
-    edge, or back and front rows with an aisle between them) and trolleys
-    park evenly spaced in the open lane."""
-    rack_w, rack_d, margin = 14.0, 7.0, 2.0
+    what-if page's proposeLayout (web/src/pages/WhatIf.tsx) and the live
+    layouts (backend/app/layouts.py): racks are the same size as the live
+    ones in a row against the back edge ("side") or back and front rows with
+    an aisle between them ("aisle"), trolleys park evenly spaced in the open
+    lane. When the row of racks does not fit, the floor grows wider so the
+    page can zoom out without squashing the drawing."""
     n_racks = max(1, n_racks)
     n_trolleys = max(1, n_trolleys)
+    fw = max(float(floor_w), n_racks * rack_w + 4.0)
+    back_y = rack_h / 2 + 4.0
+    front_y = floor_h - back_y
 
     def rack_id(i: int) -> str:
         return f"RACK-{chr(65 + i % 26)}"
+
+    def rack(i: int, x: float, y: float) -> dict:
+        return {"id": rack_id(i), "x": x, "y": y, "w": rack_w, "h": rack_h, "levels": 4}
 
     racks = []
     if pattern == "aisle":
         back = math.ceil(n_racks / 2)
         front = n_racks - back
         for i in range(back):
-            x = floor_w * 0.3 if back == 1 else floor_w * (0.15 + (0.7 * i) / (back - 1))
-            racks.append(
-                {"id": rack_id(i), "x": x, "y": rack_d / 2 + margin, "w": rack_w, "h": rack_d, "levels": 4}
-            )
+            x = fw * 0.3 if back == 1 else fw * (0.25 + (0.5 * i) / (back - 1))
+            racks.append(rack(i, x, back_y))
         for i in range(front):
-            x = floor_w * 0.7 if front == 1 else floor_w * (0.3 + (0.4 * i) / (front - 1))
-            racks.append(
-                {
-                    "id": rack_id(back + i),
-                    "x": x,
-                    "y": floor_h - rack_d / 2 - margin,
-                    "w": rack_w,
-                    "h": rack_d,
-                    "levels": 4,
-                }
-            )
+            x = fw * 0.7 if front == 1 else fw * (0.3 + (0.4 * i) / (front - 1))
+            racks.append(rack(back + i, x, front_y))
     else:  # "side": one row against the back edge
         total = n_racks * rack_w
-        x = floor_w / 2 - total / 2 + rack_w / 2
+        x = fw / 2 - total / 2 + rack_w / 2
         for i in range(n_racks):
-            racks.append(
-                {"id": rack_id(i), "x": x, "y": rack_d / 2 + margin, "w": rack_w, "h": rack_d, "levels": 4}
-            )
+            racks.append(rack(i, x, back_y))
             x += rack_w
-    lane_y = floor_h / 2 if pattern == "aisle" else rack_d + 8
+    lane_y = floor_h / 2 if pattern == "aisle" else back_y + 30.0
     homes = {
-        f"T{i + 1}": (floor_w * ((i + 1) / (n_trolleys + 1)), lane_y)
+        f"T{i + 1}": (fw * ((i + 1) / (n_trolleys + 1)), lane_y)
         for i in range(n_trolleys)
     }
-    return {"racks": racks, "trolley_homes": homes}
+    return {"racks": racks, "trolley_homes": homes, "floor": {"w": fw, "h": floor_h}}
 
 
 def simulate_with_timeline(
@@ -352,6 +352,9 @@ def simulate_with_timeline(
     place = placement or proposed_placement(
         layouts.FLOOR_W_CM, layouts.FLOOR_H_CM, "side", max(1, p.racks), max(1, p.trolleys)
     )
+    floor_size = place.get("floor") or {"w": layouts.FLOOR_W_CM, "h": layouts.FLOOR_H_CM}
+    floor_w = float(floor_size["w"])
+    floor_h = float(floor_size["h"])
     racks = [
         {
             "id": r["id"],
@@ -364,7 +367,11 @@ def simulate_with_timeline(
         for r in place["racks"]
     ]
     rack_ids = [r["id"] for r in racks]
-    rack_pos = {r["id"]: (r["x"], r["y"]) for r in racks}
+    # trolleys stop just in front of a rack (lane side), never on top of it
+    rack_stop = {}
+    for r in racks:
+        side = 1.0 if r["y"] < floor_h / 2 else -1.0
+        rack_stop[r["id"]] = (r["x"], r["y"] + side * (r["h"] / 2 + 7.0))
     homes_in = place["trolley_homes"]
 
     def _tid_key(tid: str) -> int:
@@ -393,19 +400,16 @@ def simulate_with_timeline(
     missed = 0
     replenishments = 0
 
-    # (time, seq, kind); seq keeps the heap stable for equal times
-    events: list[tuple[float, int, str]] = []
+    # (time, seq, kind, rack); seq keeps the heap stable for equal times
+    events: list[tuple[float, int, str, str]] = []
     seq = 0
     t = rng.expovariate(rate) if rate > 0 else float("inf")
     while t <= horizon:
-        heapq.heappush(events, (t, seq, "pick"))
+        heapq.heappush(events, (t, seq, "pick", ""))
         seq += 1
         t += rng.expovariate(rate) if rate > 0 else float("inf")
-    replenish_in_flight = False
-
-    def _least_rack() -> str:
-        """The emptiest rack: replenishment tops it up."""
-        return min(rack_ids, key=lambda rid: per_rack[rid])
+    reserve = max(0, p.reserve_floor)
+    replenishing = {rid: False for rid in rack_ids}
 
     def _pick_rack() -> str:
         """The emptiest rack that still holds cartons (any rack once the
@@ -423,13 +427,13 @@ def simulate_with_timeline(
         return i, start
 
     while events:
-        now, _, kind = heapq.heappop(events)
+        now, _, kind, ev_rack = heapq.heappop(events)
         if kind == "replenish-done":
-            replenish_in_flight = False
+            replenishing[ev_rack] = False
             stock += REPLENISH_BATCH
-            per_rack[refill] += REPLENISH_BATCH
+            per_rack[ev_rack] += REPLENISH_BATCH
             replenishments += 1
-            tl_events.append((now, "replenish", refill, 0.0, REPLENISH_BATCH))
+            tl_events.append((now, "replenish", ev_rack, 0.0, REPLENISH_BATCH))
             continue
         # a pick
         picks += 1
@@ -443,21 +447,19 @@ def simulate_with_timeline(
         ti, start = take_trolley(now, config.SIM_MOVE_MIN)
         wait_min += start - now
         busy_min += config.SIM_MOVE_MIN
-        rx, ry = rack_pos[target]
-        trips[ti].append((start, start + config.SIM_MOVE_MIN, rx, ry))
+        sx, sy = rack_stop[target]
+        trips[ti].append((start, start + config.SIM_MOVE_MIN, sx, sy))
         if stock > 0:
             stock -= 1
             per_rack[target] -= 1
             tl_events.append((now, "pick", target, start - now, -1))
-        # the pick face hit the reserve floor: send one replenishment trip
-        if stock <= max(0, p.reserve_floor) and not replenish_in_flight:
-            replenish_in_flight = True
-            refill = _least_rack()
+        # the rack hit its reserve floor: send one replenishment trip to it
+        if per_rack[target] <= reserve and not replenishing[target]:
+            replenishing[target] = True
             ti, rstart = take_trolley(now, config.SIM_FETCH_MIN)
             busy_min += config.SIM_FETCH_MIN
-            rx, ry = rack_pos[refill]
-            trips[ti].append((rstart, rstart + config.SIM_FETCH_MIN, rx, ry))
-            heapq.heappush(events, (now + config.SIM_FETCH_MIN, seq, "replenish-done"))
+            trips[ti].append((rstart, rstart + config.SIM_FETCH_MIN, sx, sy))
+            heapq.heappush(events, (now + config.SIM_FETCH_MIN, seq, "replenish-done", target))
             seq += 1
 
     # ---- replay timeline ----------------------------------------------
@@ -543,6 +545,8 @@ def simulate_with_timeline(
         "shift_minutes": p.shift_minutes,
         "sample_every_s": round(interval, 1),
         "sku": SIM_SKU,
+        "floor": {"w": floor_w, "h": floor_h},
+        "reserve_floor": reserve,
         "racks": racks,
         "samples": samples,
     }

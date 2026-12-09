@@ -216,13 +216,20 @@ def test_whatif_returns_timelines(tmp_path):
     for key in ("before_params", "after_params", "before", "after", "deltas", "explain"):
         assert key in body  # the existing fields are untouched
     live_rack_ids = set(store.racks.keys())
+    live_floor = dict(store.floor)
     for tl_key, metrics_key in (("timeline_before", "before"), ("timeline_after", "after")):
         tl = body[tl_key]
         assert tl["shift_minutes"] == 60
         assert len(tl["samples"]) <= 121
         assert tl["samples"][0]["t_s"] == 0
         assert tl["racks"] and {"id", "x", "y", "w", "h"} <= set(tl["racks"][0])
-        assert {r["id"] for r in tl["racks"]} == live_rack_ids
+        assert tl["reserve_floor"] == config.RESERVE_FLOOR
+        if tl_key == "timeline_before":
+            # the before replay runs on the live floor and its racks
+            assert tl["floor"] == live_floor
+            assert {r["id"] for r in tl["racks"]} == live_rack_ids
+        else:
+            assert tl["floor"]["w"] >= live_floor["w"]
         final = tl["samples"][-1]
         # the replay counters converge on the run's real metrics
         assert final["counters"]["stockouts"] == body[metrics_key]["stockouts"]
@@ -233,6 +240,35 @@ def test_whatif_returns_timelines(tmp_path):
             for e in sample["events"]:
                 assert e["kind"] in ("pick", "replenish", "stockout", "missed_detection")
                 assert e["rack"] in live_rack_ids
+
+
+def test_whatif_fast_mode_skips_explain(tmp_path):
+    """?explain=0 returns the metrics and timelines fast (no AI text); the
+    explanation comes separately from POST /whatif/explain. The default
+    (no flag) keeps returning "explain" for backward compatibility."""
+    client, _store = make_client(tmp_path)
+    with client:
+        r = client.post("/whatif?explain=0", json={"trolleys": 2, "shift_minutes": 30})
+        assert r.status_code == 200
+        body = r.json()
+        assert "explain" not in body and "source" not in body
+        for key in ("before", "after", "deltas", "timeline_before", "timeline_after"):
+            assert key in body
+        expl = client.post(
+            "/whatif/explain",
+            json={
+                "before_params": body["before_params"],
+                "after_params": body["after_params"],
+                "before": body["before"],
+                "after": body["after"],
+            },
+        )
+        assert expl.status_code == 200
+        explained = expl.json()
+        plain = client.post("/whatif", json={"shift_minutes": 30})
+    assert isinstance(explained["explain"], str) and explained["explain"]
+    assert isinstance(explained["source"], str) and explained["source"]
+    assert isinstance(plain.json()["explain"], str) and plain.json()["explain"]
 
 
 def test_floor_from_worker_exposed_in_state(tmp_path):

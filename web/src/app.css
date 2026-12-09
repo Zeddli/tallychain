@@ -1211,16 +1211,31 @@ body,
   stroke-width: 0.4;
 }
 
+.fp-stock-track {
+  fill: rgba(15, 23, 42, 0.14);
+}
+
 .fp-stockbar {
   fill: var(--ok);
 }
 
-.fp-stock-low {
+.fp-stock-mid {
   fill: #d97706;
+}
+
+.fp-stock-low {
+  fill: var(--danger);
 }
 
 .fp-stock-empty {
   fill: var(--danger);
+}
+
+.fp-stock-label {
+  font-size: 2.8px;
+  font-weight: 600;
+  fill: #0f172a;
+  text-anchor: middle;
 }
 
 @keyframes fp-pulse-stockout {
@@ -1390,6 +1405,7 @@ body,
   fill: none;
   stroke: var(--ok);
   stroke-width: 1.6;
+  stroke-dasharray: 5 3; /* visible even when the two runs coincide */
 }
 
 .mini-chart-playhead {

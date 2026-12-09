@@ -59,6 +59,8 @@ interface Timeline {
   shift_minutes: number;
   sample_every_s: number;
   sku: string;
+  floor?: FloorSize;
+  reserve_floor?: number;
   racks: Rack[];
   samples: TimelineSample[];
 }
@@ -69,8 +71,8 @@ interface WhatIfResponse {
   before: Metrics;
   after: Metrics;
   deltas: Record<string, number>;
-  explain: string;
-  source: string;
+  explain?: string;
+  source?: string;
   timeline_before?: Timeline;
   timeline_after?: Timeline;
 }
@@ -118,25 +120,31 @@ type Pattern = "side" | "aisle";
 
 /* Extra racks follow the active layout's pattern: a side-by-side row
    against the back edge ("side"), or a back and a front row with an aisle
-   between them ("aisle"). Trolleys park in the open lane; cameras hang
-   off the front edge with coverage circles over the floor. */
+   between them ("aisle"). Racks are the same size as the live floor's, so
+   both cards draw at the same scale; when the row does not fit, the floor
+   grows wider (the card zooms out) instead of squashing the racks.
+   Trolleys park in the open lane; cameras hang off the front edge with
+   coverage circles over the floor. */
 function proposeLayout(
   pattern: Pattern,
   floor: FloorSize,
+  liveRacks: Rack[],
   nRacks: number,
   nTrolleys: number,
   nCameras: number
-): { racks: Rack[]; trolleys: PlanTrolley[]; cameras: PlanCamera[] } {
-  const RACK_W = 14;
-  const RACK_D = 7;
-  const M = 2;
+): { racks: Rack[]; trolleys: PlanTrolley[]; cameras: PlanCamera[]; floor: FloorSize } {
+  const RACK_W = liveRacks[0]?.w ?? 46;
+  const RACK_D = liveRacks[0]?.h ?? 16;
+  const W = Math.max(floor.w, nRacks * RACK_W + 4);
+  const backY = RACK_D / 2 + 4;
+  const frontY = floor.h - backY;
   const name = (i: number) => `RACK-${String.fromCharCode(65 + (i % 26))}`;
   const racks: Rack[] = [];
   if (pattern === "side") {
     const total = nRacks * RACK_W;
-    let x = floor.w / 2 - total / 2 + RACK_W / 2;
+    let x = W / 2 - total / 2 + RACK_W / 2;
     for (let i = 0; i < nRacks; i++) {
-      racks.push({ id: name(i), x, y: RACK_D / 2 + M, levels: 4, w: RACK_W, h: RACK_D });
+      racks.push({ id: name(i), x, y: backY, levels: 4, w: RACK_W, h: RACK_D });
       x += RACK_W;
     }
   } else {
@@ -144,34 +152,34 @@ function proposeLayout(
     const front = nRacks - back;
     for (let i = 0; i < back; i++) {
       const x =
-        back === 1 ? floor.w * 0.3 : floor.w * (0.15 + (0.7 * i) / (back - 1));
-      racks.push({ id: name(i), x, y: RACK_D / 2 + M, levels: 4, w: RACK_W, h: RACK_D });
+        back === 1 ? W * 0.3 : W * (0.25 + (0.5 * i) / (back - 1));
+      racks.push({ id: name(i), x, y: backY, levels: 4, w: RACK_W, h: RACK_D });
     }
     for (let i = 0; i < front; i++) {
       const x =
-        front === 1 ? floor.w * 0.7 : floor.w * (0.3 + (0.4 * i) / (front - 1));
+        front === 1 ? W * 0.7 : W * (0.3 + (0.4 * i) / (front - 1));
       racks.push({
         id: name(back + i),
         x,
-        y: floor.h - RACK_D / 2 - M,
+        y: frontY,
         levels: 4,
         w: RACK_W,
         h: RACK_D,
       });
     }
   }
-  const laneY = pattern === "side" ? RACK_D + 8 : floor.h / 2;
+  const laneY = pattern === "side" ? backY + 30 : floor.h / 2;
   const trolleys: PlanTrolley[] = Array.from({ length: nTrolleys }, (_, i) => ({
     id: `T${i + 1}`,
-    x: floor.w * ((i + 1) / (nTrolleys + 1)),
+    x: W * ((i + 1) / (nTrolleys + 1)),
     y: laneY,
   }));
   const cameras: PlanCamera[] = Array.from({ length: nCameras }, (_, i) => ({
-    x: floor.w * ((i + 1) / (nCameras + 1)),
+    x: W * ((i + 1) / (nCameras + 1)),
     y: floor.h + 6,
-    radius: Math.hypot(floor.w, floor.h) / 2 + 6,
+    radius: Math.hypot(W, floor.h) / 2 + 6,
   }));
-  return { racks, trolleys, cameras };
+  return { racks, trolleys, cameras, floor: { w: W, h: floor.h } };
 }
 
 function deltaClass(key: string, delta: number): string {
@@ -183,6 +191,25 @@ function deltaClass(key: string, delta: number): string {
 function deltaText(delta: number): string {
   const sign = delta > 0 ? "+" : "";
   return `${sign}${delta}`;
+}
+
+/* Detection coverage is a 0..1 fraction; show it as a percentage. */
+function metricText(key: string, value: number): string {
+  if (key === "detection_coverage") return `${Math.round(value * 100)}%`;
+  return String(value);
+}
+
+/* Delta between the two runs, computed here for every metric the response
+   carries (the backend only sends deltas for its core metric keys). */
+function deltaFor(key: string, before: Metrics, after: Metrics): number {
+  return Number((after[key as keyof Metrics] - before[key as keyof Metrics]).toFixed(1));
+}
+
+function deltaFormat(key: string, delta: number): string {
+  if (key === "detection_coverage") {
+    return `${delta > 0 ? "+" : ""}${Math.round(delta * 100)}%`;
+  }
+  return deltaText(delta);
 }
 
 function fmtClock(totalS: number): string {
@@ -306,7 +333,7 @@ function MiniChart({
 
 export default function WhatIf() {
   const [form, setForm] = useState<FormState>({
-    trolleys: 1,
+    trolleys: 2, // the default proposal: one more trolley than the floor has
     racks: 2,
     cameras: 1,
     demand_per_hour: 30,
@@ -328,6 +355,7 @@ export default function WhatIf() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(10);
   const playRef = useRef(0);
+  const runSeq = useRef(0); // guards the parallel explanation against re-runs
   const reducedMotion = useMemo(
     () =>
       typeof window !== "undefined" &&
@@ -336,8 +364,8 @@ export default function WhatIf() {
   );
 
   // the active floor: live racks and trolley positions from /state, plus
-  // the current numbers and metrics (the backend derives "before" from the
-  // live store, so a plain POST /whatif with no parameters is the baseline)
+  // the current numbers and metrics (?explain=0: the numbers come back in
+  // well under a second, the AI explanation is not needed here)
   useEffect(() => {
     apiGet<{ floor: FloorSize; layout?: LayoutInfo; racks: Rack[]; trolleys: Trolley[] }>("/state")
       .then((s) => {
@@ -347,7 +375,7 @@ export default function WhatIf() {
         setCurrentTrolleys(s.trolleys.map((t) => ({ id: t.id, x: t.x, y: t.y })));
       })
       .catch(() => {});
-    apiPost<WhatIfResponse>("/whatif", {})
+    apiPost<WhatIfResponse>("/whatif?explain=0", {})
       .then((r) => {
         setCurrentParams(r.before_params);
         setCurrentMetrics(r.before);
@@ -392,10 +420,14 @@ export default function WhatIf() {
   }
 
   function run() {
+    const seq = ++runSeq.current;
     setRunning(true);
     setError(null);
-    apiPost<WhatIfResponse>("/whatif", form)
+    // fast path: metrics + timelines first, so the replay starts at once;
+    // the AI explanation loads in parallel and drops into the report box
+    apiPost<WhatIfResponse>("/whatif?explain=0", form)
       .then((r) => {
+        if (seq !== runSeq.current) return;
         setResult(r);
         const end = (r.timeline_after?.shift_minutes ?? form.shift_minutes) * 60;
         if (reducedMotion) {
@@ -408,9 +440,26 @@ export default function WhatIf() {
           setPlayS(0);
           setPlaying(true);
         }
+        apiPost<{ explain: string; source: string }>("/whatif/explain", {
+          before_params: r.before_params,
+          after_params: r.after_params,
+          before: r.before,
+          after: r.after,
+        })
+          .then((e) => {
+            if (seq !== runSeq.current) return;
+            setResult((prev) =>
+              prev !== null && prev.timeline_after === r.timeline_after
+                ? { ...prev, explain: e.explain, source: e.source }
+                : prev
+            );
+          })
+          .catch(() => {});
       })
       .catch(() => setError("Could not reach the warehouse laptop. Try again."))
-      .finally(() => setRunning(false));
+      .finally(() => {
+        if (seq === runSeq.current) setRunning(false);
+      });
   }
 
   function togglePlay() {
@@ -423,12 +472,24 @@ export default function WhatIf() {
   }
 
   const proposed = useMemo(
-    () => proposeLayout(pattern, currentFloor, form.racks, form.trolleys, form.cameras),
-    [pattern, currentFloor, form.racks, form.trolleys, form.cameras]
+    () => proposeLayout(pattern, currentFloor, currentRacks, form.racks, form.trolleys, form.cameras),
+    [pattern, currentFloor, currentRacks, form.racks, form.trolleys, form.cameras]
   );
 
   const beforeFrame = result?.timeline_before ? frameAt(result.timeline_before, playS) : null;
   const afterFrame = result?.timeline_after ? frameAt(result.timeline_after, playS) : null;
+
+  // the proposed card draws at the proposed floor's size (it grows wider
+  // when the rack row does not fit); during the replay the timeline's own
+  // floor is authoritative so racks and trolleys line up exactly
+  const proposedFloor =
+    afterFrame && result?.timeline_after?.floor ? result.timeline_after.floor : proposed.floor;
+  const proposedRacks = afterFrame ? result!.timeline_after!.racks : proposed.racks;
+  const beforeFloor =
+    beforeFrame && result?.timeline_before?.floor ? result.timeline_before.floor : currentFloor;
+  const beforeRacks = beforeFrame ? result!.timeline_before!.racks : currentRacks;
+  const beforeStockFloor = result?.timeline_before?.reserve_floor ?? 2;
+  const afterStockFloor = result?.timeline_after?.reserve_floor ?? form.reserve_floor;
 
   // chart series: stock on the pick face and trolley busy % per sample
   const series = useMemo(() => {
@@ -474,11 +535,12 @@ export default function WhatIf() {
             <span className="sim-chip">{currentParams?.demand_per_hour ?? 30}/h demand</span>
           </div>
           <FloorPlan
-            floor={currentFloor}
-            racks={beforeFrame ? result!.timeline_before!.racks : currentRacks}
+            floor={beforeFloor}
+            racks={beforeRacks}
             trolleys={beforeFrame ? beforeFrame.trolleys : currentTrolleys}
             cameras={[{ x: currentFloor.w / 2, y: currentFloor.h + 6, radius: Math.hypot(currentFloor.w, currentFloor.h) / 2 + 6 }]}
             rackStock={beforeFrame ? beforeFrame.stock : undefined}
+            stockFloor={beforeStockFloor}
             pulse={beforeFrame?.pulse ?? null}
           />
           {beforeFrame && <CounterStrip counters={beforeFrame.counters} />}
@@ -494,7 +556,7 @@ export default function WhatIf() {
                 {(Object.keys(METRIC_LABELS) as string[]).map((key) => (
                   <tr key={key}>
                     <td>{METRIC_LABELS[key]}</td>
-                    <td>{currentMetrics[key as keyof Metrics]}</td>
+                    <td>{metricText(key, currentMetrics[key as keyof Metrics])}</td>
                   </tr>
                 ))}
               </tbody>
@@ -521,16 +583,17 @@ export default function WhatIf() {
             ))}
           </div>
           <FloorPlan
-            floor={currentFloor}
-            racks={afterFrame ? result!.timeline_after!.racks : proposed.racks}
+            floor={proposedFloor}
+            racks={proposedRacks}
             trolleys={afterFrame ? afterFrame.trolleys : proposed.trolleys}
             cameras={proposed.cameras}
             rackStock={afterFrame ? afterFrame.stock : undefined}
+            stockFloor={afterStockFloor}
             pulse={afterFrame?.pulse ?? null}
           />
           {afterFrame && <CounterStrip counters={afterFrame.counters} />}
           <button type="button" className="btn btn-primary sim-run" disabled={running} onClick={run}>
-            <Play size={16} /> {running ? "Simulating + AI analysis…" : "Run simulation"}
+            <Play size={16} /> {running ? "Simulating…" : "Run simulation"}
           </button>
         </section>
       </div>
@@ -629,27 +692,30 @@ export default function WhatIf() {
               </thead>
               <tbody>
                 {(Object.keys(METRIC_LABELS) as string[])
-                  .filter((key) => key in result.before)
-                  .map((key) => (
-                    <tr key={key}>
-                      <td>{METRIC_LABELS[key]}</td>
-                      <td>{result.before[key as keyof Metrics]}</td>
-                      <td>{result.after[key as keyof Metrics]}</td>
-                      <td className={deltaClass(key, result.deltas[key])}>
-                        {deltaText(result.deltas[key])}
-                      </td>
-                    </tr>
-                  ))}
+                  .filter((key) => key in result.before && key in result.after)
+                  .map((key) => {
+                    const dv = deltaFor(key, result.before, result.after);
+                    return (
+                      <tr key={key}>
+                        <td>{METRIC_LABELS[key]}</td>
+                        <td>{metricText(key, result.before[key as keyof Metrics])}</td>
+                        <td>{metricText(key, result.after[key as keyof Metrics])}</td>
+                        <td className={deltaClass(key, dv)}>{deltaFormat(key, dv)}</td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
           <div className="card card-accent">
-            <span className="t-body">{result.explain}</span>
-            {result.source === "hunyuan" && (
+            <span className="t-body">
+              {result.explain ? result.explain : "AI is analysing the result…"}
+            </span>
+            {result.explain && result.source === "hunyuan" && (
               <div className="ai-rec-caption">Powered by Tencent Hunyuan</div>
-          )}
-          {result.source === "codebuddy" && (
-            <div className="ai-rec-caption">AI by Tencent CodeBuddy</div>
+            )}
+            {result.explain && result.source === "codebuddy" && (
+              <div className="ai-rec-caption">AI by Tencent CodeBuddy</div>
             )}
           </div>
         </>
