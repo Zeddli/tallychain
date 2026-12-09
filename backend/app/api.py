@@ -231,6 +231,67 @@ async def _broadcast_trolleys_after_scan(
         await manager.broadcast({"type": "trolley", "data": asdict(t)})
 
 
+# After a carton is loaded onto a trolley, the trolley backs out of the
+# rack and returns (it pulls away with the stock, then re-parks).
+_SHUTTLE_DELAY_S = 5.0
+_SHUTTLE_CM = 30.0
+_shuttles: dict[str, asyncio.Task] = {}
+
+
+async def _shuttle(store, manager: ConnectionManager, tid: str) -> None:
+    await asyncio.sleep(_SHUTTLE_DELAY_S)
+    t0 = store.trolleys.get(tid)
+    if t0 is None:
+        return
+    home_x, home_y = t0.x, t0.y
+
+    def place(x: float, moving: bool, reversing: bool):
+        # the tick loop replaces TrolleyState objects: always edit the live one
+        t = store.trolleys.get(tid)
+        if t is None:
+            return None
+        now = time.time()
+        t.x, t.y = x, home_y
+        t.status = "moving" if moving else "idle"
+        t.reversing = reversing
+        t.last_seen_ts = now
+        # moving: fresh moved_ts; parked: old enough that the tick keeps it idle
+        t.moved_ts = now if moving else now - config.IDLE_AFTER_S - 1
+        return t
+
+    async def drive(x0: float, x1: float, reversing: bool, seconds: float) -> None:
+        steps = max(1, int(seconds / 0.08))
+        for i in range(1, steps + 1):
+            k = i / steps
+            k = k * k * (3 - 2 * k)  # ease in/out
+            t = place(x0 + (x1 - x0) * k, True, reversing)
+            if t is None:
+                return
+            await manager.broadcast({"type": "trolley", "data": asdict(t)})
+            await asyncio.sleep(0.08)
+
+    try:
+        await drive(home_x, home_x + _SHUTTLE_CM, True, 2.2)
+        t = place(home_x + _SHUTTLE_CM, False, False)
+        if t is not None:
+            await manager.broadcast({"type": "trolley", "data": asdict(t)})
+        await asyncio.sleep(1.0)
+        await drive(home_x + _SHUTTLE_CM, home_x, False, 2.2)
+    finally:
+        t = place(home_x, False, False)
+        if t is not None:
+            await manager.broadcast({"type": "trolley", "data": asdict(t)})
+
+
+def _start_shuttle(store, manager: ConnectionManager, tid: str) -> None:
+    if tid not in store.trolleys:
+        return
+    old = _shuttles.get(tid)
+    if old is not None and not old.done():
+        return  # already on its way; one trip per load is enough
+    _shuttles[tid] = asyncio.create_task(_shuttle(store, manager, tid))
+
+
 def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
     @app.post("/observations")
     async def post_observations(request: Request, obs: list[Observation]) -> dict:  # type: ignore[name-defined]
@@ -311,6 +372,8 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         store.mark_stocked(to, carton.sku)
         await manager.broadcast({"type": "carton", "data": asdict(carton)})
         await _broadcast_trolleys_after_scan(store, manager, carton.location)
+        if getattr(request.app.state, "shuttle_on_load", True):
+            _start_shuttle(store, manager, to)
         return asdict(carton)
 
     @app.post("/scan/photo")

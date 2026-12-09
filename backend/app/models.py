@@ -39,6 +39,8 @@ class TrolleyState:
     task_id: str | None
     # ts of the last position change (> 2 cm); drives the idle timer
     moved_ts: float = 0.0
+    # True while the trolley drives backwards (the map keeps its heading)
+    reversing: bool = False
 
 
 @dataclass

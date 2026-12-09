@@ -12,6 +12,7 @@ export interface Trolley {
   contents: Record<string, number>;
   task_id: string | null;
   moved_ts: number;
+  reversing?: boolean;
 }
 
 export interface Rack {

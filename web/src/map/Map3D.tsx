@@ -632,8 +632,11 @@ function Trolley3D({
   useEffect(() => {
     const dx = tx - prevTarget.current.x;
     const dz = tz - prevTarget.current.z;
-    if (Math.hypot(dx, dz) > 1.5) {
-      desiredRot.current = Math.atan2(dx, dz);
+    // only clear moves turn the trolley; small steps (smooth animation,
+    // marker jitter) keep its heading
+    if (Math.hypot(dx, dz) > 4) {
+      // reversing: keep facing forward while the motion points backwards
+      desiredRot.current = trolley.reversing ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz);
     }
     prevTarget.current = { x: tx, z: tz };
   }, [tx, tz]);
