@@ -627,7 +627,9 @@ function Trolley3D({
   const [tx, , tz] = to3D(board, trolley.x, trolley.y);
   // face the direction of travel: heading from the motion vector between
   // successive targets, eased in useFrame so the trolley turns smoothly
-  const desiredRot = useRef<number | null>(null);
+  // parked trolleys face left (towards -x) until they start moving
+  const PARKED_HEADING = -Math.PI / 2;
+  const desiredRot = useRef<number | null>(PARKED_HEADING);
   const prevTarget = useRef({ x: tx, z: tz });
   useEffect(() => {
     const dx = tx - prevTarget.current.x;
@@ -641,6 +643,7 @@ function Trolley3D({
     target.current.set(tx, 0, tz);
     // snap on mount, lerp afterwards
     group.current?.position.set(tx, 0, tz);
+    if (group.current) group.current.rotation.y = PARKED_HEADING;
     prevPos.current.set(tx, 0, tz);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
