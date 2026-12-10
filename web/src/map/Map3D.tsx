@@ -200,7 +200,7 @@ function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: bool
   const tape = ghost ? "#9ca3af" : C.tape;
   return (
     <>
-      <Instances limit={items.length} castShadow>
+      <Instances key={`b${items.length}`} limit={items.length} castShadow>
         <boxGeometry />
         <meshStandardMaterial color={body} roughness={0.92} transparent={ghost} opacity={ghost ? 0.45 : 1} />
         {items.map((b, i) => (
@@ -208,7 +208,7 @@ function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: bool
         ))}
       </Instances>
       {/* tape: one strip across the top, one running down the front face */}
-      <Instances limit={items.length * 2} castShadow>
+      <Instances key={`t${items.length}`} limit={items.length * 2} castShadow>
         <boxGeometry />
         <meshStandardMaterial color={tape} roughness={0.85} transparent={ghost} opacity={ghost ? 0.45 : 1} />
         {items.flatMap((b, i) => {
@@ -222,7 +222,7 @@ function CartonSet({ items, ghost = false }: { items: CartonSpec[]; ghost?: bool
         })}
       </Instances>
       {/* SKU label patch: white base material tinted per instance */}
-      <Instances limit={items.length}>
+      <Instances key={`l${items.length}`} limit={items.length}>
         <boxGeometry />
         <meshStandardMaterial color={ghost ? "#9ca3af" : "#ffffff"} roughness={0.6} transparent={ghost} opacity={ghost ? 0.45 : 1} />
         {items.map((b, i) => {

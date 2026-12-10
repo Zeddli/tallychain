@@ -178,9 +178,11 @@ def _apply_scan(store, carton_ref, to: str) -> CartonState:
         # reserve) so the rack count drops, and re-key it to this sticker
         sku = config.sku_of(marker_id)
         for rack_id in (config.RACK_A, config.RACK_B):
-            taken = next(
+            # the runner takes from the top shelf first (highest level)
+            taken = max(
                 (c for c in store.cartons.values() if c.sku == sku and c.location == rack_id),
-                None,
+                key=lambda c: (c.level or 0, c.marker_id),
+                default=None,
             )
             if taken is not None:
                 del store.cartons[taken.marker_id]
@@ -372,7 +374,8 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
             )
         carton = _apply_scan(store, body.get("carton"), to)
         store.mark_stocked(to, carton.sku)
-        await manager.broadcast({"type": "carton", "data": asdict(carton)})
+        # full snapshot: a re-keyed carton also disappears from its rack
+        await manager.broadcast(_snapshot(store))
         await _broadcast_trolleys_after_scan(store, manager, carton.location)
         if getattr(request.app.state, "shuttle_on_load", True):
             _start_shuttle(store, manager, to)
@@ -394,8 +397,8 @@ def add_routes(app: FastAPI, manager: ConnectionManager) -> None:
         for mid in marker_ids:
             carton = _apply_scan(store, mid, to)
             store.mark_stocked(to, carton.sku)
-            await manager.broadcast({"type": "carton", "data": asdict(carton)})
             applied.append({"carton": mid, "sku": carton.sku, "location": to})
+        await manager.broadcast(_snapshot(store))
         await _broadcast_trolleys_after_scan(store, manager, to)
         return {"marker_ids": marker_ids, "applied": applied}
 

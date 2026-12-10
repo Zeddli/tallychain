@@ -205,9 +205,9 @@ def test_scan_broadcasts_carton_over_websocket(tmp_path):
             assert ws.receive_json()["type"] == "snapshot"
             client.post("/scan", json={"carton": 104, "to": "RACK-A"})
             msg = ws.receive_json()
-            assert msg["type"] == "carton"
-            assert msg["data"]["marker_id"] == 104
-            assert msg["data"]["location"] == "RACK-A"
+            assert msg["type"] == "snapshot"
+            got = {c["marker_id"]: c for c in msg["cartons"]}
+            assert got[104]["location"] == "RACK-A"
 
 
 # ---- floor plan layouts, switched on demand ----
@@ -296,3 +296,28 @@ def test_simulate_is_deterministic_and_sane():
     more = simulate(WhatIfParams(cameras=4, shift_minutes=60))
     assert more["detection_coverage"] == 1.0
     assert more["missed_detections"] == 0
+
+
+def test_unknown_sticker_to_trolley_removes_top_shelf_carton_for_everyone():
+    """Scanning an unlisted MAGGI sticker onto T1 takes the TOP-shelf MAGGI off
+    Rack A, and the broadcast snapshot no longer lists it on the rack."""
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+
+    app = create_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "snapshot"
+            before = [c for c in client.get("/state").json()["cartons"] if c["location"] == "RACK-A"]
+            client.post("/scan", json={"carton": 183, "to": "T1"})
+            msg = ws.receive_json()
+            assert msg["type"] == "snapshot"
+            rack_a = [c for c in msg["cartons"] if c["location"] == "RACK-A"]
+            assert len(rack_a) == len(before) - 1
+            top = max(c["level"] or 0 for c in before if c["sku"] == "MAGGI-30")
+            gone = {c["marker_id"] for c in before} - {c["marker_id"] for c in rack_a}
+            assert len(gone) == 1
+            (gid,) = gone
+            assert next(c for c in before if c["marker_id"] == gid)["level"] == top
+            assert any(c["marker_id"] == 183 and c["location"] == "T1" for c in msg["cartons"])
+            assert len(msg["cartons"]) == len(client.get("/state").json()["cartons"])
