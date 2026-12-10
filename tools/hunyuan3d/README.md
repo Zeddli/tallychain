@@ -17,7 +17,7 @@ hosted Hugging Face Space [`tencent/Hunyuan3D-2.1`](https://huggingface.co/space
 ## Pipeline
 
 ```
-tools/hunyuan3d/inputs/*.png     raw prop photos (already committed)
+tools/hunyuan3d/inputs/*.png     raw prop photos (add your own; not committed)
 tools/hunyuan3d/crops.json       crop boxes per prop (x, y, w, h in pixels)
 tools/hunyuan3d/prepare.py       crop -> trim white margins -> pad to square on
                                  white -> upscale to 1024x1024 (Lanczos)

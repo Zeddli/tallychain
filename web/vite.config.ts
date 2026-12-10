@@ -12,6 +12,7 @@ const cert = fs.existsSync('.cert/cert.pem')
 export default defineConfig({
   plugins: [react()],
   server: {
+    allowedHosts: [".trycloudflare.com"],
     https: cert,
     proxy: {
       '/api': {

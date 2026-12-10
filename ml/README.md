@@ -27,10 +27,12 @@ us *free ground truth* in every camera frame:
 
 ## Try it end-to-end right now (no camera needed)
 
-A committed synthetic sample (`ml/sample/synthetic_*.jpg`, 40 images,
-clearly named **synthetic**) lets you run the whole pipeline:
+Generate a small synthetic sample (`ml/sample/synthetic_*.jpg`, 40 images,
+clearly named **synthetic**, not committed) to run the whole pipeline:
 
 ```bash
+# 0. make the synthetic sample frames
+python -m ml.make_sample
 # 1. auto-label the synthetic frames (needs opencv-contrib, already installed)
 python -m ml.autolabel --raw ml/sample --out ml/data/yolo --val 0.2
 #    -> check ml/data/yolo/preview/ for drawn boxes
@@ -60,8 +62,8 @@ python -m ml.detect --weights ml/models/tally-yolov8n.pt \
     --source http://<esp32-s3-ip>:81/stream
 ```
 
-`ml/data/` and `ml/models/` are gitignored (generated); only `ml/sample/` is
-committed.
+`ml/sample/`, `ml/data/` and `ml/models/` are gitignored (generated
+locally).
 
 ## Honest limits
 
